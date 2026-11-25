@@ -397,3 +397,6 @@ Config keys (`<name>/configs/<config>.yaml`): `psp_branch`, `psp_config` (requir
 
 `bin/pg-build` builds three source kinds: `master`, a review topic (`review/<topic>`), or a **branch name** - the latter creates a detached worktree under `<name>/branches/<branch>` and builds into `builds/<branch>/<config>/`.
 This is how a stable-branch install (e.g. a psp stable branch that pg_tde consumes) gets built without being a review topic itself.
+
+Test limits (config keys): `test_timeout` (per test, default 300s; meson scales PG's 1000s test timeout via `--timeout-multiplier`, make arms an `alarm()` in each TAP script through `PERL5OPT`) and `test_wall_timeout` (whole test step, default 1800s; the step's process group is killed and `status.yaml` records `test: timeout`). `null` disables either.
+pg_regress suites under make have no per-test limit, only the wall limit.
