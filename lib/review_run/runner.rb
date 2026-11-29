@@ -229,10 +229,13 @@ module ReviewRun
     end
 
     # resume: phase skipped before, or output present and last run of the phase was not cut short;
-    # discovery also when the route phase is done, unless a discovery try is pending: its guard must run
+    # discovery also when the route phase is done; never a discovery whose try is pending: its guard must run
     def skip_reason(rv, phase, outdir_abs, usage)
-      if discovery?(rv, phase) && !usage.discovery_base && (why = skip_reason(rv, rv.phases.last, outdir_abs, usage))
-        return "#{rv.phases.last.name}: #{why}"
+      if discovery?(rv, phase)
+        return nil if pending_discovery(rv, usage) == phase.name
+
+        why = skip_reason(rv, rv.phases.last, outdir_abs, usage)
+        return "#{rv.phases.last.name}: #{why}" if why
       end
       return 'skipped earlier' if usage.last_status(phase.name) == 'skipped'
 
@@ -261,7 +264,7 @@ module ReviewRun
       effort = rv.agents.effort(rv.agent, phase)
       say "=== phase #{phase.name} (#{idx + 1} of #{rv.phases.size}), agent #{rv.agent}, " \
           "model #{rv.agents.model(rv.agent, phase)}#{", effort #{effort}" if effort}"
-      base = discovery_base(rv, found_by, usage) if discovery
+      base = discovery_base(rv, found_by, phase, usage) if discovery
       started, result, status, reason = run_past_limit(rv, phase, log, usage) do
         seed_discussion(rv, found_by) if discovery && @replay
         Prompt.render(manifest: rv.manifest, phase: phase, ctx: phase_context(rv, phase, idx, usage))
@@ -521,21 +524,30 @@ module ReviewRun
 
     # kept in usage.json until discovery is done, so a resumed discovery still sees
     # strays committed by an earlier try; so are the paths dirty before the first try
-    def discovery_base(rv, agent, usage)
-      base = usage.discovery_base
+    def discovery_base(rv, agent, phase, usage)
+      own = pending_discovery(rv, usage) == phase.name
+      base = own ? usage.discovery_base : nil
       if base && !git('cat-file', '-e', "#{base}^{commit}").first
         say "WARNING: discovery base #{base[0, 12]} not in history, guard starts from HEAD"
         base = nil
       end
-      unless usage.discovery_base
+      unless own
         dirty = dirty_paths(rv)
         raise RunError, 'git status failed' unless dirty
 
         usage.discovery_dirty = outside_discovery(rv, agent, dirty)
       end
       usage.discovery_base = base || head
+      usage.discovery_phase = phase.name
       usage.write
       usage.discovery_base
+    end
+
+    # discovery phase with a try pending; a base without an owner (older usage.json) is the first discovery's
+    def pending_discovery(rv, usage)
+      return nil unless usage.discovery_base
+
+      usage.discovery_phase || rv.phases.find { |p| discovery?(rv, p) }&.name
     end
 
     # runs on every discovery exit: changes under outdir since base (committed, staged, untracked)

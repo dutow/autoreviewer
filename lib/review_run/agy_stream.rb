@@ -58,7 +58,8 @@ module ReviewRun
   # result usage covers the main conversation only; direct subagents' tokens are read from
   # their transcripts (log_uri of the done subagent step)
   class AgyResult
-    LIMIT_RE = /RESOURCE_EXHAUSTED|exhausted your quota|quota (?:exceeded|exhausted)|\b429\b/i
+    # agy's own quota matcher plus capacity errors; capacity and rate ones exhaust no window, so they wait briefly
+    LIMIT_RE = /RESOURCE_EXHAUSTED|CAPACITY_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i
 
     FALLBACK_WAIT = 3600
 

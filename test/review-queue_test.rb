@@ -170,7 +170,7 @@ class ReviewQueuePauseTest < Minitest::Test
 end
 
 class ReviewQueuePreflightTest < Minitest::Test
-  ENV_KEYS = %w[STATE_DIR WORKSPACE_DIR CODEX_HOME OPENAI_API_KEY CODEX_API_KEY PATH AGY_BIN].freeze
+  ENV_KEYS = %w[STATE_DIR WORKSPACE_DIR CODEX_HOME OPENAI_API_KEY CODEX_API_KEY PATH AGY_BIN HOME].freeze
 
   def setup
     @saved_env = ENV_KEYS.to_h { |k| [k, ENV[k]] }
@@ -181,6 +181,7 @@ class ReviewQueuePreflightTest < Minitest::Test
     ENV['WORKSPACE_DIR'] = @ws
     ENV['CODEX_HOME'] = File.join(@dir, 'codex-home')
     ENV['AGY_BIN'] = File.join(@dir, 'no-agy')
+    ENV['HOME'] = File.join(@dir, 'home')
     FileUtils.mkdir_p(File.join(@ws, '.git'))
     @queue = ReviewQueue.new
   end
@@ -275,9 +276,26 @@ class ReviewQueuePreflightTest < Minitest::Test
     refute_includes run_preflight, 'agy authenticated'
   end
 
+  def agy_token
+    ENV['HOME'] = File.join(@dir, 'home')
+    dir = File.join(ENV['HOME'], '.gemini', 'antigravity-cli')
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, 'antigravity-oauth-token'), 'x')
+  end
+
   def test_missing_agy_fails
     project('p', "review:\n  agent: agy\n")
     assert_match(/^FAIL agy authenticated: /, run_preflight)
+    agy_token
+    assert_match(/^FAIL agy authenticated: /, run_preflight)
+  end
+
+  def test_agy_token_file_passes_when_usage_fails
+    project('p', "review:\n  agent: agy\n")
+    fake_agy(1)
+    agy_token
+    assert_match(/^OK   agy authenticated$/, run_preflight)
+    refute File.exist?(File.join(@dir, 'agy-args'))
   end
 end
 

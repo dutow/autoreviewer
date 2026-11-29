@@ -424,10 +424,15 @@ class ReviewQueue
     end.uniq
   end
 
+  # token file: the login without a keyring (no D-Bus in the container); else ask agy, which needs the network
   def agy_ok?
+    bin = env_or('AGY_BIN', 'agy')
+    installed = bin.include?('/') ? File.executable?(bin) : system("command -v #{Shellwords.escape(bin)} > /dev/null 2>&1")
+    return false unless installed
+    return true if File.exist?(File.expand_path('~/.gemini/antigravity-cli/antigravity-oauth-token'))
+
     env = { 'AGY_CLI_DISABLE_AUTO_UPDATE' => '1' }
-    pid = Process.spawn(env, env_or('AGY_BIN', 'agy'), '--print=/usage', out: File::NULL, err: File::NULL,
-                        in: File::NULL)
+    pid = Process.spawn(env, bin, '--print=/usage', out: File::NULL, err: File::NULL, in: File::NULL)
     deadline = Time.now + AGY_CHECK_TIMEOUT
     loop do
       _, st = Process.wait2(pid, Process::WNOHANG)

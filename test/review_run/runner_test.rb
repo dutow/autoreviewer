@@ -1396,6 +1396,32 @@ class RunnerTest < Minitest::Test
     assert_equal [%w[review claude ok]], usage_rows
   end
 
+  # runner killed during the first codex try, after codex committed its files
+  def test_all_pending_base_reruns_its_discovery_only
+    all_setup
+    base = git('rev-parse', 'HEAD').strip
+    FileUtils.mkdir_p(outdir('codex'))
+    %w[01-design-review.md 02-code-review.md].each { |f| File.write(outdir('codex', f), "partial\n") }
+    git('add', '-A', '--', OUT_REL)
+    git('commit', '-q', '-m', 'codex discovery files')
+    File.write(outdir('usage.json'), JSON.generate('agent_mode' => 'all', 'discovery_base' => base, 'phases' => []))
+    assert run_topic, output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]], phase_agents
+    refute usage.key?('discovery_base')
+    refute usage.key?('discovery_phase')
+  end
+
+  def test_all_failed_discovery_records_its_base_owner
+    all_setup
+    both_plan('discovery-agy' => { 'write' => ['02-code-review.md'], 'exit' => 1 })
+    refute run_topic
+    assert_equal 'discovery-agy', usage['discovery_phase']
+    both_plan
+    assert run_topic, output
+    assert_equal %w[discovery-codex discovery-agy discovery-agy review], calls.map { |c| c['phase'] }
+    refute usage.key?('discovery_phase')
+  end
+
   def test_old_discovery_entry_resumes_by_output
     both_setup
     FileUtils.mkdir_p(outdir('codex'))

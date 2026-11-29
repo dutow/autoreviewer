@@ -52,6 +52,7 @@ For projects using codex, also run `task codex-login` (device code login, stored
 For projects using agy (any `all` or `alternate` project without an `agents` list that leaves it out), run `task agy-login`: it starts `agy --print=/usage` in the container, which prints a Google sign-in URL; open it in your browser, paste the code back, and it prints the quota when done.
 If that does not prompt, run `agy` in `task shell` and log in there.
 agy keeps its login under `~/.gemini/` in the same volume.
+The queue's preflight counts agy as logged in when `~/.gemini/antigravity-cli/antigravity-oauth-token` exists (the login without a keyring), else when `agy --print=/usage` succeeds.
 Add codex or agy to a project only after `task build` and its login.
 Auth is stored in the `home` docker volume (`/home/reviewer`), so it survives image rebuilds and `task down` / `task up` cycles.
 

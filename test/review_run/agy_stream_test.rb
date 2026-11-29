@@ -68,6 +68,14 @@ class AgyStreamTest < Minitest::Test
     assert_equal 0, r.tokens['input']
   end
 
+  def test_capacity_and_rate_texts_are_limits
+    ['MODEL_CAPACITY_EXHAUSTED: no capacity for gemini-4-neon', 'You have exhausted your capacity on this model.',
+     'Rate limit exceeded, try later', 'rate-limited by the server', 'Your quota will reset in 3h 59m'].each do |t|
+      assert error_result(t).limit_hit?, t
+    end
+    refute result([{ 'event' => 'result', 'result' => { 'status' => 'SUCCESS', 'response' => 'quota talk' } }]).limit_hit?
+  end
+
   def test_limit_texts
     ['You have exhausted your quota on this model.', 'RESOURCE_EXHAUSTED: quota', '429 Too Many Requests',
      'Quota exceeded for gemini-4-neon'].each { |t| assert error_result(t).limit_hit?, t }
