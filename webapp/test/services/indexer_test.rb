@@ -102,4 +102,18 @@ class IndexerTest < ActiveSupport::TestCase
       assert_empty Document.search("zanzibar")
     end
   end
+
+  test "agent credits from findings json" do
+    with_reviews_root do |root, dir|
+      Indexer.new(root: root).run
+      v2 = ReviewVersion.find_by!(project: "alpha", topic: "t1", version: 2)
+      cols = %i[agent reported unique_count post_count withdrawn_count]
+      assert_equal [["agy", 0, 0, 0, 0], ["claude", 1, 0, 1, 0], ["codex", 2, 1, 1, 1]],
+                   v2.agent_credits.order(:agent).pluck(*cols)
+      ReviewsFixture.commit_change(dir, "alpha/findings/t1/v2/findings.json",
+                                   '{"credits": {"agy": {"reported": 3}, "bogus": {"reported": 1}, "codex": "x"}}')
+      Indexer.new(root: root).run
+      assert_equal [["agy", 3, 0, 0, 0]], v2.reload.agent_credits.pluck(*cols)
+    end
+  end
 end

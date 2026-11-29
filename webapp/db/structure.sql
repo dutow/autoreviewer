@@ -13,7 +13,13 @@ CREATE TABLE "index_states" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "k
 CREATE UNIQUE INDEX "index_index_states_on_key" ON "index_states" ("key") /*application='Webapp'*/;
 CREATE VIRTUAL TABLE documents_fts USING fts5(content, tokenize = 'porter unicode61')
 /* documents_fts(content) */;
+CREATE TABLE "agent_credits" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "review_version_id" integer NOT NULL, "agent" varchar NOT NULL, "reported" integer DEFAULT 0 NOT NULL, "unique_count" integer DEFAULT 0 NOT NULL, "post_count" integer DEFAULT 0 NOT NULL, "withdrawn_count" integer DEFAULT 0 NOT NULL, CONSTRAINT "fk_rails_f18ece28c8"
+FOREIGN KEY ("review_version_id")
+  REFERENCES "review_versions" ("id")
+);
+CREATE UNIQUE INDEX "index_agent_credits_on_review_version_id_and_agent" ON "agent_credits" ("review_version_id", "agent") /*application='Webapp'*/;
 INSERT INTO "schema_migrations" (version) VALUES
+('20261129120000'),
 ('20261120120000'),
 ('20261112120000'),
 ('20260703124001');

@@ -42,6 +42,17 @@ class CostStats
     @scope.count - totals.all.count
   end
 
+  AgentRow = Struct.new(:agent, :reviews, :reported, :unique, :post, :withdrawn)
+
+  # per agent over the scope's versions, known agents first
+  def agents
+    @agents ||= AgentCredit.where(review_version_id: @scope.select(:id)).group(:agent)
+                           .pluck(:agent, Arel.sql("COUNT(*)"), Arel.sql("SUM(reported)"), Arel.sql("SUM(unique_count)"),
+                                  Arel.sql("SUM(post_count)"), Arel.sql("SUM(withdrawn_count)"))
+                           .map { |r| AgentRow.new(*r) }
+                           .sort_by { |r| [AgentCredit::AGENTS.index(r.agent) || 99, r.agent] }
+  end
+
   private
 
   def grouped

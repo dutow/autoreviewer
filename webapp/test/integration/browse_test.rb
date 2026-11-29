@@ -54,6 +54,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
 
   test "home renders with no indexed reviews" do
     Document.delete_all
+    AgentCredit.delete_all
     ReviewVersion.delete_all
     get "/"
     assert_response :success
@@ -237,6 +238,21 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage", text: /agents all \(claude, codex, agy\)/
     assert_select ".side details.usage li.phase", text: /discovery-agy agy gemini-4-neon - ok 5h 100->93%/
     assert_select ".side details.usage li", text: "degraded: discovery-agy skipped"
+  end
+
+  test "found by tally and finding list in sidebar" do
+    get "/p/alpha/t/t1/v/2/f/00-overview.md"
+    assert_select ".side details.credits li", text: "found by: claude 1 · codex 2 · agy 0"
+    assert_select ".side details.credits li", text: "unique: codex 1"
+    assert_select ".side details.credits li.finding", count: 3
+    assert_select ".side details.credits li.finding.withdrawn span.agent-codex"
+    assert_select ".side details.credits li.finding", text: /claude\s*codex\s*Lock leak in pushdown/
+  end
+
+  test "usage block without credits" do
+    get "/p/alpha/t/t1/v/1/f/00-overview.md"
+    assert_response :success
+    assert_select ".side details.credits", count: 0
   end
 
   test "findings json hidden from files" do

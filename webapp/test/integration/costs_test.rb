@@ -51,4 +51,12 @@ class CostsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_empty cells
   end
+
+  test "agent table" do
+    get "/costs"
+    rows = css_select("table.agents tbody tr").map { |tr| tr.css("td").map { |c| c.text.strip } }
+    assert_equal [%w[claude 1 1 0 1 0], %w[codex 1 2 1 1 1], %w[agy 1 0 0 0 0]], rows
+    get "/costs?project=beta"
+    assert_empty css_select("table.agents tbody tr")
+  end
 end

@@ -86,6 +86,7 @@ class Indexer
         **usage_attributes(v.usage)
       )
       rv.save! if rv.changed?
+      index_credits(rv, v.credits)
 
       old_ids = rv.documents.pluck(:id)
       Document.fts_delete(old_ids)
@@ -109,7 +110,16 @@ class Indexer
     ApplicationRecord.transaction do
       Document.fts_delete(rv.documents.pluck(:id))
       rv.documents.delete_all(:delete_all) # dependent: nil means delete_all would nullify instead of delete
+      rv.agent_credits.delete_all
       rv.destroy!
+    end
+  end
+
+  def index_credits(rv, credits)
+    rv.agent_credits.delete_all
+    credits.each do |agent, c|
+      rv.agent_credits.create!(agent: agent, reported: count(c["reported"]), unique_count: count(c["unique"]),
+                               post_count: count(c["post"]), withdrawn_count: count(c["withdrawn"]))
     end
   end
 

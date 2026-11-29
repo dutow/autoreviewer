@@ -26,3 +26,20 @@
     tfoot
       = render "row", row: @stats.totals, label: "all days"
   p.skipped.dim = "#{pluralize(@stats.skipped, "review")} not counted (no cost data)"
+  h2 Findings by agent
+  table.reviews.agents
+    thead
+      tr
+        th.day Agent
+        th Reviews
+        th Reported
+        th Unique
+        th Post
+        th Withdrawn
+    tbody
+      - @stats.agents.each do |a|
+        tr
+          td = a.agent
+          - [a.reviews, a.reported, a.unique, a.post, a.withdrawn].each do |n|
+            td.num = n
+  p.dim Reported, unique and post exclude findings withdrawn by validation; unique means no other agent reported it.
