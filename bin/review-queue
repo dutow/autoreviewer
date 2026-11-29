@@ -15,6 +15,7 @@ $stdout.sync = true
 class ReviewQueue
   GRACE_SECONDS = 120
   PAUSE_POLL_SECONDS = 30
+  AGY_CHECK_TIMEOUT = 60
 
   def initialize
     @base_dir = File.expand_path('..', __dir__)
@@ -412,15 +413,34 @@ class ReviewQueue
     SH
   end
 
-  def codex_projects?
-    Dir.glob(File.join(@workspace_dir, '*', 'project.yaml')).any? do |f|
-      next false if File.basename(File.dirname(f)).start_with?('_')
+  # agents some project can run on; projects with a bad review config count for none
+  def agents_in_use
+    Dir.glob(File.join(@workspace_dir, '*', 'project.yaml')).flat_map do |f|
+      next [] if File.basename(File.dirname(f)).start_with?('_')
 
-      agent = ((YAML.safe_load_file(f) || {})['review'] || {})['agent']
-      (ReviewRun::Agents::MODES - ['claude']).include?(agent.to_s)
+      ReviewRun::Agents::Config.from_project(YAML.safe_load_file(f), route: nil).pool
     rescue StandardError
-      false
+      []
+    end.uniq
+  end
+
+  def agy_ok?
+    env = { 'AGY_CLI_DISABLE_AUTO_UPDATE' => '1' }
+    pid = Process.spawn(env, env_or('AGY_BIN', 'agy'), '--print=/usage', out: File::NULL, err: File::NULL,
+                        in: File::NULL)
+    deadline = Time.now + AGY_CHECK_TIMEOUT
+    loop do
+      _, st = Process.wait2(pid, Process::WNOHANG)
+      return st.success? if st
+      if Time.now > deadline
+        Process.kill('KILL', pid)
+        Process.wait(pid)
+        return false
+      end
+      sleep 0.2
     end
+  rescue SystemCallError
+    false
   end
 
   def preflight
@@ -442,11 +462,15 @@ class ReviewQueue
                  !ENV['ANTHROPIC_API_KEY'].to_s.empty?)
     checks << ['claude authenticated', claude_ok, "claude CLI missing or not logged in - run 'task login'"]
 
-    if codex_projects?
+    in_use = agents_in_use
+    if in_use.include?('codex')
       codex_ok = system('command -v codex > /dev/null 2>&1') &&
                  (File.exist?(File.expand_path(File.join(env_or('CODEX_HOME', '~/.codex'), 'auth.json'))) ||
                   !ENV['OPENAI_API_KEY'].to_s.empty? || !ENV['CODEX_API_KEY'].to_s.empty?)
       checks << ['codex authenticated', codex_ok, "codex CLI missing or not logged in - run 'task codex-login'"]
+    end
+    if in_use.include?('agy')
+      checks << ['agy authenticated', agy_ok?, "agy CLI missing or not logged in - run 'task agy-login'"]
     end
 
     failed = false

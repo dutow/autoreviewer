@@ -144,6 +144,23 @@ class ReviewQueuePauseTest < Minitest::Test
     assert_empty out
   end
 
+  def test_all_project_held_by_agy_short
+    project('p', "  route: single\n  agent: all\n")
+    agy = ReviewRun::Pause.for(@state, 'agy')
+    agy.set(@long, by: 'x')
+    refute held('p t1').first
+    agy.set(@short, by: 'x')
+    res, out = held('p t1')
+    assert res
+    assert_match hold_line('p t1', 'agy', @short), out
+  end
+
+  def test_all_subset_ignores_agy_pause
+    project('p', "  route: single\n  agent: all\n  agents: [claude, codex]\n")
+    ReviewRun::Pause.for(@state, 'agy').set(@short, by: 'x')
+    refute held('p t1').first
+  end
+
   def test_bad_config_not_held
     project('p', "  agent: bogus\n")
     @claude.set(@short, by: 'x')
@@ -153,7 +170,7 @@ class ReviewQueuePauseTest < Minitest::Test
 end
 
 class ReviewQueuePreflightTest < Minitest::Test
-  ENV_KEYS = %w[STATE_DIR WORKSPACE_DIR CODEX_HOME OPENAI_API_KEY CODEX_API_KEY PATH].freeze
+  ENV_KEYS = %w[STATE_DIR WORKSPACE_DIR CODEX_HOME OPENAI_API_KEY CODEX_API_KEY PATH AGY_BIN].freeze
 
   def setup
     @saved_env = ENV_KEYS.to_h { |k| [k, ENV[k]] }
@@ -163,6 +180,7 @@ class ReviewQueuePreflightTest < Minitest::Test
     ENV['STATE_DIR'] = File.join(@dir, 'state')
     ENV['WORKSPACE_DIR'] = @ws
     ENV['CODEX_HOME'] = File.join(@dir, 'codex-home')
+    ENV['AGY_BIN'] = File.join(@dir, 'no-agy')
     FileUtils.mkdir_p(File.join(@ws, '.git'))
     @queue = ReviewQueue.new
   end
@@ -233,6 +251,33 @@ class ReviewQueuePreflightTest < Minitest::Test
       project('p', "review:\n  agent: #{mode}\n")
       assert_includes run_preflight, 'codex authenticated', mode
     end
+  end
+
+  def fake_agy(code)
+    path = File.join(@dir, 'fake-agy')
+    File.write(path, "#!/bin/sh\necho \"$@\" >> #{File.join(@dir, 'agy-args')}\nexit #{code}\n")
+    File.chmod(0o755, path)
+    ENV['AGY_BIN'] = path
+  end
+
+  def test_preflight_checks_agy_only_when_used
+    project('p', "review:\n  agent: codex\n")
+    refute_includes run_preflight, 'agy authenticated'
+    project('p', "review:\n  route: single\n  agent: all\n")
+    fake_agy(0)
+    assert_match(/^OK   agy authenticated$/, run_preflight)
+    assert_equal "--print=/usage\n", File.read(File.join(@dir, 'agy-args'))
+    fake_agy(1)
+    out = run_preflight
+    refute @result
+    assert_includes out, "FAIL agy authenticated: agy CLI missing or not logged in - run 'task agy-login'"
+    project('p', "review:\n  route: single\n  agent: all\n  agents: [claude, codex]\n")
+    refute_includes run_preflight, 'agy authenticated'
+  end
+
+  def test_missing_agy_fails
+    project('p', "review:\n  agent: agy\n")
+    assert_match(/^FAIL agy authenticated: /, run_preflight)
   end
 end
 
