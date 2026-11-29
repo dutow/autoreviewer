@@ -3,6 +3,7 @@ require 'tmpdir'
 require 'fileutils'
 require 'json'
 require 'time'
+require 'open3'
 
 load File.expand_path('../bin/findings-metadata', __dir__)
 
@@ -269,4 +270,235 @@ class FindingsMetadataTest < Minitest::Test
       assert_equal 1, JSON.parse(File.read(File.join(v2, 'findings.json')))['severity']['BUG']
     end
   end
+
+  CREDIT_MD = <<~MD
+    # Validated Findings: t1 v2
+
+    ## Validation Summary
+    - Withdrawn: 1
+
+    ## Confirmed Findings
+
+    ### Finding: lock leak
+    **Severity:** BUG
+    **Post-worthiness:** POST -- reproduced
+    **Location:** `patch: a.c:1`
+    **Found by:** claude, codex
+
+    ### Finding: off by one
+    **Severity:** LIKELY_BUG
+    **Post-worthiness:** POST-MINOR -- cheap
+    **Location:** `patch: a.c:9`
+    **Found by:** agy
+
+    ## Trivial Findings (validation skipped)
+
+    ### Finding: typo
+    **Severity:** TYPO
+    **Post-worthiness:** FYI -- style
+    **Found by:** codex
+
+    ## Downgraded Findings
+
+    ### Finding: slow path
+    **Validated Severity:** NITPICK
+    **Post-worthiness:** FYI -- fine
+    **Found by:** claude
+
+    ## Withdrawn Findings
+
+    - **ghost race** (Found by: codex): the test passes on both builds
+  MD
+
+  OLD_MD = <<~MD
+    ## Confirmed Findings
+
+    ### Finding: shared one
+    **Severity:** LIKELY_BUG
+    **Post-worthiness:** POST -- yes
+    **Also found by:** second reviewer (its finding 2)
+
+    ### Finding: mine only
+    **Severity:** SUSPICIOUS
+    **Post-worthiness:** POST -- yes
+
+    ## Downgraded Findings
+
+    ### Finding: theirs only (Found by: second reviewer)
+    **Severity:** NITPICK
+    **Post-worthiness:** FYI -- meh
+
+    ## Withdrawn Findings
+
+    - **Parameterized scans** (Found by: second reviewer, BUG).
+    - plain withdrawn: wrong
+  MD
+
+  def version_dir(dir, validated: nil, usage: nil, findings: nil)
+    v = File.join(dir, 'postgres', 'findings', 't1', 'v2')
+    FileUtils.mkdir_p(v)
+    File.write(File.join(v, '03-review-validated.md'), validated) if validated
+    write_json(File.join(v, 'usage.json'), usage) if usage
+    write_json(File.join(v, 'findings.json'), findings) if findings
+    v
+  end
+
+  def usage_of(*phases)
+    { 'phases' => phases.map { |name, agent, status| { 'phase' => name, 'agent' => agent, 'status' => status || 'ok' } } }
+  end
+
+  def credits_json(v)
+    JSON.parse(File.read(File.join(v, 'findings.json')))
+  end
+
+  def test_credits_explicit_lines
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: CREDIT_MD,
+                           usage: usage_of(%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]))
+      assert fm.write_credits(v)
+      d = credits_json(v)
+      assert_equal [
+        { 'title' => 'lock leak', 'section' => 'confirmed', 'severity' => 'BUG', 'post' => 'POST', 'found_by' => %w[claude codex] },
+        { 'title' => 'off by one', 'section' => 'confirmed', 'severity' => 'LIKELY_BUG', 'post' => 'POST-MINOR', 'found_by' => %w[agy] },
+        { 'title' => 'typo', 'section' => 'trivial', 'severity' => 'TYPO', 'post' => 'FYI', 'found_by' => %w[codex] },
+        { 'title' => 'slow path', 'section' => 'downgraded', 'severity' => 'NITPICK', 'post' => 'FYI', 'found_by' => %w[claude] },
+        { 'title' => 'ghost race', 'section' => 'withdrawn', 'severity' => nil, 'post' => nil, 'found_by' => %w[codex] }
+      ], d['findings']
+      assert_equal({ 'claude' => { 'reported' => 2, 'unique' => 1, 'post' => 1, 'withdrawn' => 0 },
+                     'codex' => { 'reported' => 2, 'unique' => 1, 'post' => 1, 'withdrawn' => 1 },
+                     'agy' => { 'reported' => 1, 'unique' => 1, 'post' => 1, 'withdrawn' => 0 } }, d['credits'])
+    end
+  end
+
+  def test_credits_old_wording
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: OLD_MD, usage: usage_of(%w[discovery codex], %w[review claude]))
+      fm.write_credits(v)
+      d = credits_json(v)
+      assert_equal [%w[claude codex], %w[claude], %w[codex], %w[codex], %w[claude]], d['findings'].map { |f| f['found_by'] }
+      assert_equal ['theirs only', 'Parameterized scans', 'plain withdrawn'], d['findings'].last(3).map { |f| f['title'] }
+    end
+  end
+
+  def test_credits_review_agent_from_usage
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: OLD_MD, usage: usage_of(%w[review agy]))
+      fm.write_credits(v)
+      assert_equal %w[agy], credits_json(v)['findings'][1]['found_by']
+      FileUtils.rm_f(File.join(v, 'usage.json'))
+      fm.write_credits(v)
+      assert_equal %w[claude], credits_json(v)['findings'][1]['found_by']
+      assert_equal %w[claude], credits_json(v)['credits'].keys
+    end
+  end
+
+  def test_credits_participants_zero
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding: a\n**Severity:** BUG\n**Found by:** claude\n"
+      v = version_dir(dir, validated: md, usage: usage_of(%w[discovery-codex codex], %w[discovery-agy agy skipped],
+                                                          %w[review claude]))
+      fm.write_credits(v)
+      c = credits_json(v)['credits']
+      assert_equal %w[claude codex], c.keys
+      assert_equal({ 'reported' => 0, 'unique' => 0, 'post' => 0, 'withdrawn' => 0 }, c['codex'])
+    end
+  end
+
+  def test_credits_agent_pass_names
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding: a (Found by: codex pass)\n**Severity:** BUG\n\n" \
+           "### Finding: b\n**Severity:** BUG\n**Found by:** AGY, Claude\n"
+      v = version_dir(dir, validated: md, usage: usage_of(%w[review claude]))
+      fm.write_credits(v)
+      assert_equal [%w[codex], %w[claude agy]], credits_json(v)['findings'].map { |f| f['found_by'] }
+      assert_equal %w[a b], credits_json(v)['findings'].map { |f| f['title'] }
+    end
+  end
+
+  def test_credits_withdrawn_none_item_skipped
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: "## Withdrawn Findings\n\n- None.\n- none\n", usage: usage_of(%w[review claude]))
+      fm.write_credits(v)
+      assert_equal [], credits_json(v)['findings']
+    end
+  end
+
+  def test_credits_plain_text_old_wording
+    with_workspace do |fm, dir|
+      md = "## Trivial Findings\n\n### Finding: a\n**Severity:** NITPICK\n\nFound by: second reviewer. The INFO is logged\n\n" \
+           "### Finding: b\n**Severity:** NITPICK\n\nThe message changes. Found by both reviewers.\n"
+      v = version_dir(dir, validated: md, usage: usage_of(%w[discovery codex], %w[review claude]))
+      fm.write_credits(v)
+      assert_equal [%w[codex], %w[claude codex]], credits_json(v)['findings'].map { |f| f['found_by'] }
+    end
+  end
+
+  def test_credits_garbage_validated
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: "random\n### Finding: outside any section\n\x00junk",
+                           usage: usage_of(%w[review claude]))
+      assert fm.write_credits(v)
+      d = credits_json(v)
+      assert_equal [], d['findings']
+      assert_equal({ 'claude' => { 'reported' => 0, 'unique' => 0, 'post' => 0, 'withdrawn' => 0 } }, d['credits'])
+    end
+  end
+
+  def test_credits_merge_keeps_counts
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]),
+                           findings: { 'severity' => { 'BUG' => 9 }, 'post' => 7, 'extra' => [1], 'credits' => 'stale' })
+      fm.write_credits(v)
+      d = credits_json(v)
+      assert_equal({ 'BUG' => 9 }, d['severity'])
+      assert_equal 7, d['post']
+      assert_equal [1], d['extra']
+      assert_kind_of Hash, d['credits']
+    end
+  end
+
+  def test_credits_missing_findings_json_gets_counts
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]))
+      fm.write_credits(v)
+      assert_equal 1, credits_json(v)['severity']['BUG']
+    end
+  end
+
+  def test_credits_skip_without_validated
+    with_workspace do |fm, dir|
+      v = version_dir(dir, usage: usage_of(%w[review claude]))
+      refute fm.write_credits(v)
+      refute File.exist?(File.join(v, 'findings.json'))
+    end
+  end
+
+  def test_write_topic_writes_credits
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      write_json(File.join(pdir, 'review', 't1', 'metadata.json'), 'version' => 2, 'topic' => 't1')
+      v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]))
+      fm.write_topic(File.join(pdir, 'project.yaml'), 't1')
+      assert credits_json(v).key?('credits')
+    end
+  end
+
+  def test_backfill_credits_cli
+    Dir.mktmpdir do |dir|
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW)
+      v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]))
+      v1 = File.join(dir, 'postgres', 'findings', 't1', 'v1')
+      FileUtils.mkdir_p(v1)
+      File.write(File.join(v1, '03-review-validated.md'), OLD_MD)
+      bin = File.expand_path('../bin/findings-metadata', __dir__)
+      out, st = Open3.capture2e({ 'WORKSPACE_DIR' => dir }, bin, '--backfill-credits')
+      assert st.success?, out
+      assert_includes out, 'backfill-credits: wrote 2'
+      first = [credits_json(v), credits_json(v1)]
+      Open3.capture2e({ 'WORKSPACE_DIR' => dir }, bin, '--backfill-credits')
+      assert_equal first, [credits_json(v), credits_json(v1)]
+      assert fm
+    end
+  end
 end
+
