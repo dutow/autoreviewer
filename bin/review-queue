@@ -219,7 +219,7 @@ class ReviewQueue
     return unless File.executable?(script)
 
     out, status = Open3.capture2e(script)
-    out.each_line { |l| puts "[#{timestamp}] #{l}" unless l.include?('nothing older') }
+    out.each_line { |l| puts "[#{timestamp}] #{l}" unless l.include?('nothing to prune') }
     puts "[#{timestamp}] WARNING: review-prune failed" unless status.success?
   rescue => e
     puts "[#{timestamp}] WARNING: could not run review-prune: #{e.message}"

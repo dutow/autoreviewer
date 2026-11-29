@@ -33,6 +33,8 @@ review:
   agy:                         # optional; defaults shown
     model: gemini-4-neon
     effort: xhigh
+prune:
+  days: 2                      # optional; overrides REVIEW_PRUNE_DAYS for this project (0 disables)
 ```
 
 `review.phases` is required for the headless runner.

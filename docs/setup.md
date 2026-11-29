@@ -300,6 +300,8 @@ To delete a run, `rm -rf replay/<project>/<topic>/<run>`; if the replay was kill
 Builds and review worktrees pile up: a postgres topic is a few GB, so a few months of reviews fill a disk.
 `bin/review-prune` removes `<name>/builds/<topic>/` and `<name>/review/<topic>/` for every topic untouched for `REVIEW_PRUNE_DAYS` days (default 7, `0` disables).
 A topic's age is the newest mtime across its build dir, its `status.yaml` files and its review worktree, so a re-review restarts the clock.
+`prune.days` in a project's `project.yaml` overrides `REVIEW_PRUNE_DAYS` for that project (fractions work, `0` disables); the example postgres project uses 2, since each topic builds to ~1.6G.
+`--days` overrides both, for every project.
 It never touches `builds/master`, builds named after a `branches/` checkout (the stable-branch installs other projects build against), a topic whose review tmux window is still open, or a topic a replay is running on (it has a worktree under `replay/`).
 Findings are untouched: they live in `findings/` and are committed.
 It also removes runner log dirs under `state/logs/` whose newest file is older than the same cutoff; it finds the state dir like the queue does (`STATE_DIR`, default `state/`).
