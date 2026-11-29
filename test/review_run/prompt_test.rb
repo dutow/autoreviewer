@@ -100,14 +100,29 @@ class PromptTest < Minitest::Test
     assert_includes note, '`p/findings/t1/v2/codex/01-design-review.md` and `p/findings/t1/v2/codex/02-code-review.md`'
     assert_includes note, 'Do not read anything under `p/findings/t1/v2/codex/` until'
     assert_includes note, 'Do not modify files under `p/findings/t1/v2/codex/`.'
-    assert_includes note, '`Found by: codex pass`'
+    assert_includes note, '**Found by:**'
+    assert_includes note, '`codex`'
+  end
+
+  def test_primary_note_found_by_lists_both
+    note = ReviewRun::Prompt.primary_note(['p/findings/t1/v2/codex'])
+    assert_includes note, 'name the agent of each pass'
+    assert_includes note, 'yours as well'
+  end
+
+  def test_header_has_agent
+    with_setup do |m, ph|
+      out = ReviewRun::Prompt.render(manifest: m, phase: ph, ctx: ctx(agent: 'codex'))
+      assert_includes out, "Version: v3\nAgent: codex\n"
+      refute_includes ReviewRun::Prompt.render(manifest: m, phase: ph, ctx: ctx), 'Agent:'
+    end
   end
 
   def test_primary_note_lists_dirs
     note = ReviewRun::Prompt.primary_note(%w[p/findings/t1/v2/codex p/findings/t1/v2/agy])
     %w[codex agy].each do |a|
       assert_includes note, "`p/findings/t1/v2/#{a}/01-design-review.md` and `p/findings/t1/v2/#{a}/02-code-review.md`"
-      assert_includes note, "`Found by: #{a} pass`"
+      assert_includes note, "`#{a}`"
     end
     assert_includes note, 'Do not read anything under `p/findings/t1/v2/codex/` or `p/findings/t1/v2/agy/` until'
     assert_includes note, 'Do not modify files under `p/findings/t1/v2/codex/` or `p/findings/t1/v2/agy/`.'

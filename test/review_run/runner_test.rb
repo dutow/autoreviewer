@@ -1509,6 +1509,23 @@ class RunnerTest < Minitest::Test
     assert_empty @slept
   end
 
+  def test_prompt_names_running_agent
+    all_setup
+    r = runner
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal ["Agent: codex", "Agent: agy", "Agent: claude"], prompts.map { |pr| pr[/^Agent: \S+/] }
+  end
+
+  def test_finish_commits_findings_json
+    plan(default_plan.merge('c' => { 'write' => ['c.md'], 'files' => { outdir('findings.json') => "{}\n" } }))
+    assert run_topic, output
+    assert_equal '', dirty(File.join(OUT_REL, 'findings.json'))
+    assert_includes git('show', '--name-only', '--format=%s', 'HEAD'), "#{OUT_REL}/findings.json"
+  end
+
   # agy /usage answer: Gemini group only
   def agy_usage(five_hour: 0.9, weekly: 0.95, five_reset: nil, weekly_reset: nil)
     far = Time.utc(2030, 1, 1)

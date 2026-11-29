@@ -1,5 +1,6 @@
 module ReviewRun
-  Context = Struct.new(:project, :topic, :version, :outdir, :prev_dir, :index, :total, :replay, :note, keyword_init: true)
+  Context = Struct.new(:project, :topic, :version, :outdir, :prev_dir, :index, :total, :replay, :note, :agent,
+                       keyword_init: true)
 
   module Prompt
     FRONTMATTER = /\A---[ \t]*\n.*?^---[ \t]*\n/m
@@ -14,11 +15,12 @@ module ReviewRun
     def self.primary_note(dirs)
       files = dirs.map { |d| "`#{d}/01-design-review.md` and `#{d}/02-code-review.md`" }.join('; ')
       under = dirs.map { |d| "`#{d}/`" }.join(' or ')
-      marks = dirs.map { |d| "`Found by: #{File.basename(d)} pass`" }.join(', ')
+      names = dirs.map { |d| "`#{File.basename(d)}`" }.join(', ')
       "Other reviewers each ran an independent discovery pass and wrote #{files}. " \
         "Do not read anything under #{under} until your own code review is written. Then, before validation: add each " \
-        'code finding from those passes that is not already in your code review as a candidate, marked with the pass ' \
-        "that found it (#{marks}), and validate all candidates the same way. Weigh their design concerns in your " \
+        'code finding from those passes that is not already in your code review as a candidate, and validate all ' \
+        "candidates the same way. In each finding's `**Found by:**` line name the agent of each pass that reported it " \
+        "(#{names}), and yours as well when your own code review has it too. Weigh their design concerns in your " \
         "summary. Do not modify files under #{under}."
     end
 
@@ -55,6 +57,7 @@ module ReviewRun
         Do not start background agents or background tasks; wait for every subagent to finish before you end.
         All paths are relative to the workspace root (the current directory).
       H
+      h = h.sub(/^Phase: /) { "Agent: #{ctx.agent}\nPhase: " } if ctx.agent
       h = "#{h}#{REPLAY_NOTE}\n" if ctx.replay
       h = "#{h}\n#{ctx.note}\n" if ctx.note
       h

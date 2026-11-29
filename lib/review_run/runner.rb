@@ -227,7 +227,7 @@ module ReviewRun
 
     def context(rv, idx)
       Context.new(project: rv.project, topic: rv.topic, version: "v#{rv.version}", outdir: rv.outdir,
-                  prev_dir: rv.prev_dir, index: idx + 1, total: rv.phases.size, replay: @replay)
+                  prev_dir: rv.prev_dir, index: idx + 1, total: rv.phases.size, replay: @replay, agent: rv.agent)
     end
 
     # resume: phase skipped before, or output present and last run of the phase was not cut short;
@@ -636,10 +636,11 @@ module ReviewRun
     # usage.json only when this run recorded a phase: a re-run of a finished review leaves none behind
     def save_usage(rv, usage)
       meta = File.join(rv.outdir, 'metadata.json')
-      return commit([meta], "review(#{rv.topic}): update metadata") unless usage.changed?
+      findings = File.join(rv.outdir, 'findings.json')
+      return commit([meta, findings], "review(#{rv.topic}): update metadata") unless usage.changed?
 
       usage.write
-      commit([File.join(rv.outdir, 'usage.json'), meta], "review(#{rv.topic}): add usage")
+      commit([File.join(rv.outdir, 'usage.json'), meta, findings], "review(#{rv.topic}): add usage")
     end
 
     def run_findings_metadata(rv)
