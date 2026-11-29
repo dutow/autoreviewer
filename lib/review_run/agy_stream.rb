@@ -60,6 +60,7 @@ module ReviewRun
   class AgyResult
     # agy's own quota matcher plus capacity errors; capacity and rate ones exhaust no window, so they wait briefly
     LIMIT_RE = /RESOURCE_EXHAUSTED|CAPACITY_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i
+    REFUSED_RE = /blocked by content safety filters|PROHIBITED_CONTENT/i
 
     FALLBACK_WAIT = 3600
 
@@ -89,7 +90,11 @@ module ReviewRun
     end
 
     def limit_hit?
-      is_error && text.match?(LIMIT_RE)
+      is_error && text.match?(LIMIT_RE) && !refused?
+    end
+
+    def refused?
+      is_error && text.match?(REFUSED_RE)
     end
 
     # latest reset of an exhausted window; none exhausted: now (rate or capacity, retry soon);

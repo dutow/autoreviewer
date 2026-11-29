@@ -125,4 +125,14 @@ class AgyStreamTest < Minitest::Test
     out = events('agy-error.jsonl').filter_map { |e| f.format(e) }
     assert_match(/\A== result: ERROR: failed to decode stream input/, out.last)
   end
+
+  def test_safety_block_is_refusal
+    ['The response was blocked by content safety filters.', 'PROHIBITED_CONTENT'].each do |t|
+      assert error_result(t).refused?, t
+      refute error_result(t).limit_hit?, t
+    end
+    refute error_result('You have exhausted your quota on this model.').refused?
+    refute result(events('agy-sample.jsonl')).refused?
+  end
 end
+

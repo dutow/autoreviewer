@@ -8,7 +8,7 @@
 # commit_files: also commit the files entries.
 # limit_times: the first N calls for the phase hit the usage limit (error + turn.failed, exit 1).
 # limit_agent: only that agent hits the limit.
-# fail_text: turn.failed with that text, exit 1.
+# fail_text: turn.failed with that text, exit 1; fail_agent: only that agent fails.
 
 require 'json'
 require 'fileutils'
@@ -59,7 +59,7 @@ limit_times = step['limit_agent'] && step['limit_agent'] != 'codex' ? 0 : step['
 if prior.count { |c| c['agent'] == 'codex' && c['phase'] == phase } < limit_times
   fail_turn(step['limit_text'] || LIMIT_TEXT)
 end
-fail_turn(step['fail_text']) if step['fail_text']
+fail_turn(step['fail_text']) if step['fail_text'] && [nil, 'codex'].include?(step['fail_agent'])
 
 extra = (step['files'] || {}).map do |path, body|
   path = File.expand_path(path)

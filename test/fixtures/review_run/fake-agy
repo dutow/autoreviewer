@@ -5,7 +5,7 @@
 # Same plan/calls contract as fake-codex (FAKE_CLAUDE_PLAN, FAKE_CLAUDE_CALLS).
 # Prompt: one NDJSON line on stdin, {"event":"user","message":{"role":"user","content":...}}.
 # limit_times: the first N calls for the phase end with a quota ERROR result, exit 1.
-# fail_text: ERROR result with that text, exit 1.
+# fail_text: ERROR result with that text, exit 1; fail_agent: only that agent fails.
 # --print=/usage: prints FAKE_AGY_USAGE (file) and exits 0; unset or missing: exit 1.
 # conversations clean --yes ID..: appends the ids to FAKE_AGY_CLEANED.
 
@@ -83,7 +83,7 @@ limit_times = step['limit_agent'] && step['limit_agent'] != 'agy' ? 0 : step['li
 if prior.count { |c| c['agent'] == 'agy' && c['phase'] == phase } < limit_times
   finish_error(conv, step['limit_text'] || LIMIT_TEXT, zero)
 end
-finish_error(conv, step['fail_text'], zero) if step['fail_text']
+finish_error(conv, step['fail_text'], zero) if step['fail_text'] && [nil, 'agy'].include?(step['fail_agent'])
 
 extra = (step['files'] || {}).map do |path, body|
   path = File.expand_path(path)

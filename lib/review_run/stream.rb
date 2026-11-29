@@ -126,6 +126,10 @@ module ReviewRun
       is_error && text.match?(LIMIT_RE) && !text.match?(NOT_LIMIT_RE)
     end
 
+    def refused?
+      false
+    end
+
     # "resets 3pm", "resets 3:30pm", "resets Nov 24, 3pm": next such local time; raises on a bad time
     def limit_reset(now)
       m = text.match(RESET_RE)

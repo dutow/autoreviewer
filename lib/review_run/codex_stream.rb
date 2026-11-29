@@ -47,7 +47,11 @@ module ReviewRun
 
   class CodexResult
     NOT_LIMIT_RE = /context/i
-    LIMIT_RE = /usage limit/i
+    LIMIT_RE = /usage limit|out of credits/i
+    # team workspace credits: no reset time in the message
+    CREDITS_RE = /out of credits/i
+    CREDITS_WAIT = 86_400
+    REFUSED_RE = /flagged for possible cybersecurity risk/i
     AT_RE = /try again at (.+?)(?:\.(?:\s|\z)|\z)/mi
     IN_RE = /try again in (\d+)\s*(minute|hour|day)s?/i
     UNITS = { 'minute' => 60, 'hour' => 3600, 'day' => 86_400 }.freeze
@@ -73,7 +77,14 @@ module ReviewRun
       is_error && text.match?(LIMIT_RE) && !text.match?(NOT_LIMIT_RE)
     end
 
+    # content refused by the provider's safety checks, not a limit
+    def refused?
+      is_error && text.match?(REFUSED_RE)
+    end
+
     def limit_reset(now)
+      return now + CREDITS_WAIT if text.match?(CREDITS_RE)
+
       if (m = text.match(AT_RE))
         t = parse_at(m[1].strip, now)
         return t if t

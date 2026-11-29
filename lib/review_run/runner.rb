@@ -35,10 +35,12 @@ module ReviewRun
     DISCOVERY = 'discovery-'.freeze
     DISCOVERY_OUTPUT = '02-code-review.md'.freeze
     DISCOVERY_SKIP = 'usage limit (long)'.freeze
+    DISCOVERY_REFUSED = 'refused'.freeze
 
     # agent: the one running now, phases run on it; a usage limit may switch it
+    # refused: agents whose provider refused this review's content
     Review = Struct.new(:project, :topic, :version, :route, :yaml, :manifest, :phases,
-                        :outdir, :prev_dir, :window, :agents, :agent, keyword_init: true)
+                        :outdir, :prev_dir, :window, :agents, :agent, :refused, keyword_init: true)
     CommitPhase = Struct.new(:name, :model, :effort)
 
     # agent: force one agent for every run, no switching
@@ -103,7 +105,7 @@ module ReviewRun
 
       window = "#{project}-commits-#{from[0, 7]}-#{to[0, 7]}"
       rv = Review.new(project: project, topic: range, version: nil, route: 'commits', window: window,
-                      agents: Agents::Config.from_project({}, route: 'commits'), agent: 'claude')
+                      agents: Agents::Config.from_project({}, route: 'commits'), agent: 'claude', refused: [])
       phase = CommitPhase.new('commits', 'opus', nil)
       prompt = Prompt.render_command(path: commit_command_path(project), args: range)
       log = File.join(@state_dir, 'logs', window, 'commits.jsonl')
@@ -163,7 +165,7 @@ module ReviewRun
       Review.new(project: project, topic: topic, version: version, route: route, yaml: yaml,
                  manifest: manifest, phases: manifest.route(route),
                  outdir: File.join(project, 'findings', topic, "v#{version}"), window: "#{project}-#{topic}",
-                 prev_dir: prev && File.join(project, prev), agents: agents)
+                 prev_dir: prev && File.join(project, prev), agents: agents, refused: [])
     end
 
     def pick_agent(rv, usage)
@@ -240,7 +242,7 @@ module ReviewRun
       return 'skipped earlier' if usage.last_status(phase.name) == 'skipped'
 
       if phase.output && File.exist?(File.join(outdir_abs, phase.output)) &&
-         !%w[failed limit].include?(usage.last_status(phase.name))
+         !%w[failed limit refused].include?(usage.last_status(phase.name))
         return "#{phase.output} exists"
       end
 
@@ -270,7 +272,9 @@ module ReviewRun
         Prompt.render(manifest: rv.manifest, phase: phase, ctx: phase_context(rv, phase, idx, usage))
       end
       stray = discovery_guard(rv, found_by, base, usage.discovery_dirty.to_a) if discovery
-      return skip_discovery(rv, phase, usage) if reason == DISCOVERY_SKIP && !stray
+      if [DISCOVERY_SKIP, DISCOVERY_REFUSED].include?(reason) && !stray
+        return skip_discovery(rv, phase, usage, refused: reason == DISCOVERY_REFUSED ? result : nil)
+      end
 
       reason = stray || reason || phase_failure(rv, phase, result, status)
       log_usage(rv, phase, reason ? 'failed' : 'ok', result)
@@ -315,6 +319,12 @@ module ReviewRun
         pause = @pauses[rv.agent]
         started = @clock.call
         result, status, rate_limit = run_session(rv, phase, yield, log, usage)
+        if usage && result&.refused?
+          return [started, result, status, DISCOVERY_REFUSED] if discovery?(rv, phase)
+          next if hand_over_refused(rv, phase, result, started, usage)
+
+          return [started, result, status, nil]
+        end
         unless limit_hit?(result, status, rate_limit)
           pause.clear if hits.positive? && pause.by == rv.window
           return [started, result, status, nil]
@@ -336,6 +346,31 @@ module ReviewRun
         notified ||= notify_long_limit(rv, until_t)
         wait_for_reset(rv, phase, until_t, hits)
       end
+    end
+
+    # refused content goes to an agent that has not refused it; false: the mode has none left
+    def hand_over_refused(rv, phase, result, started, usage)
+      return false unless switchable?(rv) || multi?(rv)
+
+      left = Agents.rotate(rv.agents.pool, rv.agent) - rv.refused - [rv.agent]
+      return false if left.empty?
+
+      rv.refused << rv.agent
+      log_usage(rv, phase, 'refused', result)
+      usage.refuse(phase: phase.name, model: rv.agents.model(rv.agent, phase), result: result, started_at: started,
+                   agent: rv.agent, reason: refusal(result))
+      usage.write
+      return true if multi?(rv)
+
+      now = @clock.call
+      nxt = left.find { |a| !@pauses[a].active?(now) } || left.first
+      say "#{rv.agent} refused the content, switching to #{nxt}"
+      rv.agent = nxt
+      true
+    end
+
+    def refusal(result)
+      "refused: #{result.text[0, 300]}"
     end
 
     def switch_agent(rv)
@@ -475,10 +510,11 @@ module ReviewRun
       return !@pauses[rv.agent].long?(now) if discovery?(rv, phase)
 
       primary = rv.agents.primary
-      order = [primary] + rv.agents.secondaries
+      order = [primary] + rv.agents.secondaries - rv.refused
       agent = order.find { |a| !@pauses[a].long?(now) } || wait_for_earliest(order, now)
       if agent != primary && rv.agent != agent
-        say "primary #{primary} long-limited, review runs on #{agent}"
+        say "primary #{primary} #{rv.refused.include?(primary) ? 'refused the content' : 'long-limited'}, " \
+            "review runs on #{agent}"
         usage.degraded!
       end
       rv.agent = agent
@@ -500,10 +536,17 @@ module ReviewRun
       agent
     end
 
-    def skip_discovery(rv, phase, usage)
-      t = @pauses[rv.agent].until_time
-      say "#{rv.agent} long-limited#{" until #{fmt_time(t)}" if t}, discovery skipped"
-      usage.skip(phase: phase.name, agent: rv.agent, reason: DISCOVERY_SKIP, started_at: @clock.call)
+    # refused: the refused result, nil for a long limit
+    def skip_discovery(rv, phase, usage, refused: nil)
+      if refused
+        say "#{rv.agent} refused the content, discovery skipped"
+        log_usage(rv, phase, 'refused', refused)
+      else
+        t = @pauses[rv.agent].until_time
+        say "#{rv.agent} long-limited#{" until #{fmt_time(t)}" if t}, discovery skipped"
+      end
+      usage.skip(phase: phase.name, agent: rv.agent, reason: refused ? refusal(refused) : DISCOVERY_SKIP,
+                 started_at: @clock.call, result: refused)
       usage.discovery_base = nil
       usage.degraded!
       usage.write

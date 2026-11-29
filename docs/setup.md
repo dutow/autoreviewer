@@ -207,6 +207,7 @@ The files are `state/paused` for claude, `state/paused-codex` for codex and `sta
 A claude run counts as a limit hit when the stream had a `rate_limit_event` with status `rejected` and the run did not end cleanly, or when it ended with an error result reading `You've hit your ... limit`.
 The reset time is the event's `resetsAt`; without one it is parsed from the message (`resets 3pm`, `resets Nov 24, 3pm`, as local time), and when that fails too the runner waits an hour.
 A codex run counts as a limit hit when it failed with an error containing `usage limit` (not a context window one); the reset is parsed from `try again at <time>` or `try again in <N> minutes|hours|days` (any case), and without one the runner waits an hour.
+A team workspace that ran `out of credits` is a limit hit too; its message has no reset time, so the runner pauses codex for 24 hours (a long limit).
 An agy run counts as a limit hit when its result is an error mentioning `RESOURCE_EXHAUSTED`, `exhausted your quota`, `quota exceeded` or `429`; the reset is the latest reset of an exhausted window in `/usage` after the run, the minimum wait when no window is exhausted (a rate or capacity error), and an hour when the quota cannot be read.
 It always waits at least five minutes.
 It gives up after 5 retries and fails the review.

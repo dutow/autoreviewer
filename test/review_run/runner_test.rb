@@ -1437,6 +1437,78 @@ class RunnerTest < Minitest::Test
     assert_includes output, 'skip discovery-codex: codex/02-code-review.md exists'
   end
 
+  CYBER = 'This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.'.freeze
+  CREDITS = 'Your workspace is out of credits. Ask your workspace owner to refill in order to continue.'.freeze
+
+  def test_all_refused_discovery_skips_it
+    all_setup
+    both_plan('discovery-codex' => { 'fail_text' => CYBER })
+    r = runner(clock: -> { NOW })
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]], phase_agents
+    row = usage_rows('reason').first
+    assert_equal %w[discovery-codex codex skipped], row.first(3)
+    assert_match(/\Arefused: This content was flagged/, row[3])
+    assert_includes prompts.last, ReviewRun::Prompt.primary_note(["#{OUT_REL}/agy"])
+    assert_equal true, usage['degraded']
+    refute File.exist?(codex_pause_file)
+    assert_includes output, 'codex refused the content, discovery skipped'
+    assert_equal 'refused', usage_log.first['status']
+  end
+
+  def test_all_refused_review_moves_to_next
+    all_setup('primary' => 'codex')
+    both_plan('review' => { 'write' => ['05-summary.md'], 'fail_text' => CYBER, 'fail_agent' => 'codex' })
+    r = runner(clock: -> { NOW })
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-claude claude], %w[discovery-agy agy], %w[review codex], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-claude claude ok], %w[discovery-agy agy ok], %w[review codex refused],
+                  %w[review claude ok]], usage_rows
+    assert_includes prompts.last, ReviewRun::Prompt.primary_note(["#{OUT_REL}/agy"])
+    assert_equal true, usage['degraded']
+    refute File.exist?(codex_pause_file)
+    assert_includes output, 'primary codex refused the content, review runs on claude'
+  end
+
+  def test_alternate_refused_switches_without_pause
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
+    prev_usage('claude')
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'fail_text' => CYBER }))
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal %w[codex claude claude claude], agents_of(calls)
+    assert_equal [%w[a codex refused], %w[a claude ok], %w[b claude ok], %w[c claude ok]],
+                 usage['phases'].map { |p| p.values_at('phase', 'agent', 'status') }
+    refute File.exist?(codex_pause_file)
+    assert_empty @slept
+    assert_includes output, 'codex refused the content, switching to claude'
+  end
+
+  def test_codex_mode_refused_fails
+    project_yaml('agent' => 'codex')
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'fail_text' => CYBER }))
+    refute run_topic(clock: -> { NOW })
+    assert_equal %w[codex], agents_of(calls)
+    assert_includes output, 'FAILED: phase a: codex error (error): This content was flagged'
+    refute File.exist?(codex_pause_file)
+  end
+
+  def test_all_out_of_credits_skips_codex_discovery
+    all_setup
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1, 'limit_text' => CREDITS })
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex skipped], %w[discovery-agy agy ok],
+                  %w[review claude ok]], usage_rows
+    assert_equal NOW + 86_400 + ReviewRun::Runner::LIMIT_GRACE, ReviewRun::Pause.for(@state, 'codex').until_time
+    assert_empty @slept
+  end
+
   # agy /usage answer: Gemini group only
   def agy_usage(five_hour: 0.9, weekly: 0.95, five_reset: nil, weekly_reset: nil)
     far = Time.utc(2030, 1, 1)

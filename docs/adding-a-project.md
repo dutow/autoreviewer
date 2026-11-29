@@ -98,6 +98,16 @@ A usage limit is short when its reset is within 12 hours, long when it is furthe
 
 A degraded review has `"degraded": true` in `usage.json`, a skipped discovery a `skipped` entry.
 
+A provider can refuse the content: codex `flagged for possible cybersecurity risk` (no Daybreak access on the account), agy `blocked by content safety filters`.
+A refusal pauses nothing, it is about this patch:
+
+- `all` discovery pass: skipped, with reason `refused: <message>` and the try's tokens; what it wrote stays in its subdir and is left out of the note.
+- `all` review phase: a `refused` entry, then the next agent of primary and the list that has not refused it runs the phase.
+- `alternate`: a `refused` entry, then the next agent that has not refused it takes over.
+- `claude`, `codex`, `agy` or `--agent`: the review fails, as any session error does.
+
+A review where an agent refused or was skipped is degraded.
+
 `claude`, `codex` and `agy` never switch: a limit waits for the reset, and one more than 12 hours away also opens a tmux window `LIMIT-<agent>`.
 `bin/review-run --agent claude|codex|agy` forces one agent for a run, whatever the mode, with no switching; an `all` project then takes any route.
 codex and agy need their CLI logged in (see [setup.md](setup.md)); add them to a project only after that.

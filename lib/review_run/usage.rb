@@ -59,8 +59,14 @@ module ReviewRun
       record(entry(phase, nil, result, started_at, 'failed', agent).merge('reason' => reason))
     end
 
-    def skip(phase:, agent:, reason:, started_at:)
-      record(entry(phase, nil, nil, started_at, 'skipped', agent).merge('reason' => reason, 'cost_usd' => nil))
+    # result: the try that led to the skip (a refusal), kept for its tokens
+    def skip(phase:, agent:, reason:, started_at:, result: nil)
+      record(entry(phase, nil, result, started_at, 'skipped', agent).merge('reason' => reason,
+                                                                             'cost_usd' => result&.cost_usd))
+    end
+
+    def refuse(phase:, model:, result:, started_at:, agent:, reason:)
+      record(entry(phase, model, result, started_at, 'refused', agent).merge('reason' => reason))
     end
 
     def set_version(agent, version)
