@@ -21,13 +21,17 @@ review:
   command: <name>:review-patch # slash command, see .claude/commands/<name>/
   phases: <name>               # phase dir under .claude/review-phases/ (see Review phases)
   route: single                # route in its phases.yaml: single (default in the examples) or full
-  agent: claude                # optional; claude (default), codex, alternate or both (see Review agent)
-  primary: claude              # optional; both only: the agent that validates and summarizes
+  agent: claude                # optional; claude (default), codex, agy, alternate, all or both (see Review agent)
+  agents: [claude, agy]        # optional; alternate/all only: the agents taking part, default all three
+  primary: claude              # optional; all/both only: the agent that validates and summarizes
   claude:                      # optional; overrides the phases.yaml model/effort of every phase
     model: opus
     effort: high
   codex:                       # optional; defaults shown
     model: gpt-6.2-astra
+    effort: xhigh
+  agy:                         # optional; defaults shown
+    model: gemini-4-neon
     effort: xhigh
 ```
 
@@ -42,31 +46,39 @@ Without it every review runs on claude, as before.
 
 - `claude` - every phase runs as `claude -p`.
 - `codex` - every phase runs as `codex exec`.
-- `alternate` - each review runs on one of the two, taking turns between versions.
-- `both` - both agents on one review, `primary` (default `claude`) validates and summarizes; needs `route: single`, any other route fails the review.
+- `agy` - every phase runs as `agy --print` (Antigravity CLI).
+- `alternate` - each review runs on one agent of `agents`, taking turns between versions.
+- `all` - every agent of `agents` on one review: the others run a discovery pass each, `primary` validates and summarizes; needs `route: single`, any other route fails the review.
+- `both` - the old name of `all` with `agents: [claude, codex]`; an explicit `agents` list wins.
+
+`agents` lists the agents `alternate` and `all` use, in any order; they always go claude, codex, agy.
+Without it they use all three.
+It is ignored for a single-agent mode.
+`primary` defaults to claude, or to the first agent of the list when claude is not in it; it must be in the list.
 
 The phases.yaml models are claude names.
-`review.claude.model` and `effort` override them for every phase; codex ignores them and uses `review.codex.model` and `effort` (default `gpt-6.2-astra`, `xhigh`).
+`review.claude.model` and `effort` override them for every phase; codex and agy ignore them and use their own `model` and `effort` (codex default `gpt-6.2-astra`, `xhigh`; agy default `gemini-4-neon`, `xhigh`).
+An agy model name with an effort suffix (`gemini-4-neon-high`) gets no `--effort` unless `review.agy.effort` is set.
 
 `alternate` picks the agent of a review:
 
-1. A review already started keeps its agent; else the agent that did not review the previous version (claude when its `usage.json` names none); else the topic number's parity (even claude, odd codex; a topic without digits uses the parity of a stable hash of its name).
-2. If that agent is paused by a usage limit and the other is not, the other one runs.
-3. A usage limit during the review hands the rest of it to the other agent at once; with both paused the runner waits for the earlier reset and goes on with that agent.
+1. A review already started keeps its agent; else the agent after the one that reviewed the previous version (claude when its `usage.json` names none); else the topic number modulo the number of agents (with two: even the first, odd the second; a topic without digits uses a stable hash of its name).
+2. If that agent is paused by a usage limit, the next one that is not runs.
+3. A usage limit during the review hands the rest of it to the next agent that is not paused, at once; with all paused the runner waits for the earliest reset and goes on with that agent.
 
-`both` runs the route's one phase twice; a route with more phases fails the review:
+`all` runs the route's one phase once per agent; a route with more phases fails the review:
 
-1. `discovery` on the secondary, the agent that is not `primary`.
-   The prompt is the single prompt with `$OUTDIR` and the header's output directory set to `<outdir>/<secondary>/`, plus a header note to stop after the overview, design review and code review.
+1. `discovery-<agent>` on each agent that is not `primary`, one after another.
+   The prompt is the single prompt with `$OUTDIR` and the header's output directory set to `<outdir>/<agent>/`, plus a header note to stop after the overview, design review and code review.
    The runner commits that subdir after the session.
-2. The route's phase (`review`) on the primary, with a header note: add the discovery's code findings missing from its own code review as candidates before validation, and weigh its design concerns in the summary.
-   The note is left out when discovery was skipped or wrote no `<secondary>/02-code-review.md`.
+2. The route's phase (`review`) on the primary, with a header note listing the finished discovery subdirs: add their code findings missing from its own code review as candidates before validation, marked with the pass that found them, and weigh their design concerns in the summary.
+   A skipped discovery, or one that wrote no `<agent>/02-code-review.md`, is left out of the note; with none left there is no note.
 
-`both` needs a review prompt that writes every output under `$OUTDIR`, as the example commands do; an older prompt that hardcodes `findings/<topic>/vNN/` paths writes outside the subdir during discovery and fails the check below.
+`all` needs a review prompt that writes every output under `$OUTDIR`, as the example commands do; an older prompt that hardcodes `findings/<topic>/vNN/` paths writes outside the subdir during discovery and fails the check below.
 
-However discovery ends (done, failed, or skipped on a long limit), the runner checks the version dir: a change outside `<secondary>/` (committed since the first discovery try started, staged or untracked) fails the review, naming the files.
+However a discovery ends (done, failed, or skipped on a long limit), the runner checks the version dir: a change outside that discovery's `<agent>/` (committed since its first try started, staged or untracked) fails the review, naming the files.
 `metadata.json`, `usage.json` and the paths already uncommitted when the first try started are exempt, and nothing is reverted.
-The commit before the first try stays in `usage.json` as `discovery_base` until discovery is done, with those paths as `discovery_dirty`, so a resumed discovery still catches what an earlier try wrote; remove or revert those files and commit before rerunning.
+The commit before the first try stays in `usage.json` as `discovery_base` until that discovery is done, with those paths as `discovery_dirty`, so a resumed discovery still catches what an earlier try wrote; remove or revert those files and commit before rerunning.
 A resumed review does not rerun a finished or skipped discovery, and a review whose route phase is already done runs no discovery (unless an earlier discovery try is pending, so its check still runs).
 `--agent` (below) runs a plain one-agent review, with no discovery.
 
@@ -74,22 +86,22 @@ A usage limit is short when its reset is within 12 hours, long when it is furthe
 
 | mode | short limit | long limit |
 |---|---|---|
-| `claude` / `codex` | wait for the reset and retry | same, plus a tmux notice window naming the agent and the reset time |
-| `alternate` | the other agent takes over | the other agent takes over |
-| `both` | wait for the reset (keep both models) | degrade to one agent, below |
+| `claude` / `codex` / `agy` | wait for the reset and retry | same, plus a tmux notice window naming the agent and the reset time |
+| `alternate` | the next agent takes over | the next agent takes over |
+| `all` / `both` | wait for the reset (keep every model) | degrade, below |
 
-`both` on a long limit:
+`all` on a long limit:
 
-- secondary long-limited, before or during discovery: discovery is skipped, the primary reviews alone with no discovery note; what a cut-short discovery wrote in the subdir is committed as the record.
-- primary long-limited: the other agent runs the review phase alone, with no discovery note; its discovery output stays in the subdir.
-- both long-limited: the runner waits for the earlier reset and goes on with that agent.
+- discovery agent long-limited, before or during its discovery: that discovery is skipped and left out of the note; what a cut-short discovery wrote in the subdir is committed as the record.
+- primary long-limited: the first other agent of the list that is not long-limited runs the review phase; its own discovery is not fed back, the others are.
+- all long-limited: the runner waits for the earliest reset and goes on with that agent.
 
 A degraded review has `"degraded": true` in `usage.json`, a skipped discovery a `skipped` entry.
 
-`claude` and `codex` never switch: a limit waits for the reset, and one more than 12 hours away also opens a tmux window `LIMIT-<agent>`.
-`bin/review-run --agent claude|codex` forces one agent for a run, whatever the mode, with no switching; a `both` project then takes any route.
-codex needs its CLI installed and logged in (see [setup.md](setup.md)); set `review.agent` only after that.
-An `OPENAI_API_KEY` or `CODEX_API_KEY` in the environment gets a warning, like `ANTHROPIC_API_KEY`: codex may bill it.
+`claude`, `codex` and `agy` never switch: a limit waits for the reset, and one more than 12 hours away also opens a tmux window `LIMIT-<agent>`.
+`bin/review-run --agent claude|codex|agy` forces one agent for a run, whatever the mode, with no switching; an `all` project then takes any route.
+codex and agy need their CLI logged in (see [setup.md](setup.md)); add them to a project only after that.
+An `OPENAI_API_KEY` or `CODEX_API_KEY` in the environment gets a warning, like `ANTHROPIC_API_KEY`: codex may bill it; so does `GEMINI_API_KEY` for agy.
 
 ## Hook resolution
 

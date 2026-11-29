@@ -49,7 +49,10 @@ task login
 
 Runs `claude /login` inside the container, interactively.
 For projects using codex, also run `task codex-login` (device code login, stored in the same volume).
-Set `review.agent` in a project only after `task build` and `task codex-login`.
+For projects using agy (any `all` or `alternate` project without an `agents` list that leaves it out), run `task agy-login`: it starts `agy --print=/usage` in the container, which prints a Google sign-in URL; open it in your browser, paste the code back, and it prints the quota when done.
+If that does not prompt, run `agy` in `task shell` and log in there.
+agy keeps its login under `~/.gemini/` in the same volume.
+Add codex or agy to a project only after `task build` and its login.
 Auth is stored in the `home` docker volume (`/home/reviewer`), so it survives image rebuilds and `task down` / `task up` cycles.
 
 Changing `UID` in `.env` after your first `task build` means the container user's home directory changes ownership expectations; if login stops working after a uid change, remove the `home` volume and log in again.
@@ -67,6 +70,16 @@ The workspace trust dialog ("do you trust the files in this folder?") does not a
 `ANTHROPIC_API_KEY` must not be set in the queue's environment.
 With the key set, `claude -p` bills the API key instead of your subscription.
 The runner prints `WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key` at the start of a run, and keeps going.
+`OPENAI_API_KEY`/`CODEX_API_KEY` (codex) and `GEMINI_API_KEY` (agy) get the same kind of warning when the review can use that agent.
+
+### agy
+
+The image pins the agy version (`AGY_BUILD`, `AGY_SHA512` in the Dockerfile) and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`; agy otherwise updates itself in the background.
+To move to a newer build, take `version`, `url` and `sha512` from the manifest URL noted in the Dockerfile, check the stream format still parses, and rebuild.
+Reviews run it as `agy --print= --input-format stream-json --output-format stream-json --dangerously-skip-permissions --disable-slash-commands`, the prompt as one JSON message on stdin.
+It reads the workspace `AGENTS.md`.
+Each run leaves a saved conversation under `~/.gemini/` (half a megabyte or more); the runner deletes it, with its subagents, after a successful phase, and keeps the ones of failed phases.
+Antigravity's FAQ says headless `agy -p` "is intended for direct scripting and CI workflows"; its terms forbid other software using agy's own login (copying its token elsewhere).
 
 ## GitHub token for PR ingestion
 
@@ -158,7 +171,7 @@ only put html there that you wrote or read.
 
 The queue starts each review as `bin/review-run --done-file <signal> <project> <topic>` in its tmux window.
 Commit reviews run as `bin/review-run --done-file <signal> --commits <project> <from>..<to>`.
-The runner runs one headless `claude -p` session per phase of the project's route (see [adding-a-project.md](adding-a-project.md#review-phases)), with `--dangerously-skip-permissions` and `AskUserQuestion` disallowed.
+The runner runs one headless agent session per phase of the project's route (`claude -p` unless `review.agent` says otherwise) (see [adding-a-project.md](adding-a-project.md#review-phases)), with `--dangerously-skip-permissions` and `AskUserQuestion` disallowed.
 It touches the done file when it ends, success or failure, so the window closes the same way as before.
 The done file is new for every launch (`state/signals/<window>-<time>-<pid>-<n>.done`), and the auto-close watcher kills the tmux window by the id it got at creation, not by name.
 A watcher left over from an older run of the same topic therefore never closes a newer review's window.
@@ -166,7 +179,7 @@ Phase sessions do not get `REVIEW_DONE_FILE`, so the workspace Stop hook does no
 They get `REVIEW_RUN=1` instead, the marker workspace hooks use to tell a review session (`REVIEW_DONE_FILE` or `REVIEW_RUN` set) from an interactive one: the example `PermissionRequest` hook allows only when one of them is set.
 They also get `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so a phase cannot leave background work behind.
 
-`CLAUDE_BIN` sets the claude binary the runner calls (default `claude`).
+`CLAUDE_BIN`, `CODEX_BIN` and `AGY_BIN` set the binaries the runner calls (default `claude`, `codex`, `agy`).
 `WORKSPACE_DIR` and `STATE_DIR` override the workspace and state paths, as for the queue.
 
 Each phase output is committed in the workspace, and `usage.json` is committed after the last phase.
@@ -178,7 +191,10 @@ A failed phase stops the review, prints `FAILED: <reason>`, and opens a tmux win
   Commit reviews log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl`.
   `bin/review-prune` removes log dirs untouched for `REVIEW_PRUNE_DAYS` days (see [Pruning](#pruning-old-builds-and-worktrees)).
 - `state/usage.log` - one JSON line per finished or limit-interrupted phase: time, project, topic, version, route, phase, agent, model, status (`ok`, `failed`, `limit`), cost and tokens.
-- `<project>/findings/<topic>/vNN/usage.json` - committed with the findings: route, claude version, per-phase tokens, cost and duration, and totals.
+- `<project>/findings/<topic>/vNN/usage.json` - committed with the findings: route, agent versions, per-phase agent, tokens, cost and duration, and totals.
+  codex and agy report no cost.
+  agy phases also have `thinking_tokens` (not in the token sums) and `quota`: the remaining fraction of its five-hour and weekly windows before and after the phase, from `agy --print=/usage`; reviews running at the same time share the windows, so the difference is an estimate.
+  agy reports tokens of the main conversation only; the runner adds those of its direct subagents from their transcripts.
   Runs cut short by the usage limit are in it too, with status `limit`, so the totals are the full cost of the review.
   A re-run that runs no phase leaves `usage.json` as it is, and creates none.
   The webapp shows the cost on the review, and per-day totals (first review vs re-review, by project and route) on `/costs`.
@@ -186,10 +202,11 @@ A failed phase stops the review, prints `FAILED: <reason>`, and opens a tmux win
 ### Usage limit pause
 
 When a phase hits an agent's usage limit, the runner writes that agent's pause file (the reset time plus a two minute margin, and the window that set it), waits, and runs the phase again.
-The files are `state/paused` for claude and `state/paused-codex` for codex.
+The files are `state/paused` for claude, `state/paused-codex` for codex and `state/paused-agy` for agy.
 A claude run counts as a limit hit when the stream had a `rate_limit_event` with status `rejected` and the run did not end cleanly, or when it ended with an error result reading `You've hit your ... limit`.
 The reset time is the event's `resetsAt`; without one it is parsed from the message (`resets 3pm`, `resets Nov 24, 3pm`, as local time), and when that fails too the runner waits an hour.
 A codex run counts as a limit hit when it failed with an error containing `usage limit` (not a context window one); the reset is parsed from `try again at <time>` or `try again in <N> minutes|hours|days` (any case), and without one the runner waits an hour.
+An agy run counts as a limit hit when its result is an error mentioning `RESOURCE_EXHAUSTED`, `exhausted your quota`, `quota exceeded` or `429`; the reset is the latest reset of an exhausted window in `/usage` after the run, the minimum wait when no window is exhausted (a rate or capacity error), and an hour when the quota cannot be read.
 It always waits at least five minutes.
 It gives up after 5 retries and fails the review.
 A pause is short when the reset is within 12 hours (the 5-hour window), and long when it is further out (the weekly limit).
@@ -200,16 +217,15 @@ Before starting a topic the queue holds it only when no agent can serve it, by t
 
 | mode | held when |
 |---|---|
-| `claude` | claude paused |
-| `codex` | codex paused |
-| `alternate` | both paused |
-| `both` | either agent short-paused, or both long-paused |
+| `claude` / `codex` / `agy` | that agent paused |
+| `alternate` | every agent of `agents` paused |
+| `all` / `both` | an agent of `agents` short-paused, or all of them long-paused |
 
 Commit batches always need claude.
 The queue stays in order, so a held topic blocks the ones behind it.
 It prints `holding <entry>: <agent> paused until ... (usage limit)` once per pause and polls every 30 seconds.
 If the project config is invalid the queue does not hold the topic; the runner reports the error.
-To lift a pause by hand, delete `state/paused` or `state/paused-codex`.
+To lift a pause by hand, delete `state/paused`, `state/paused-codex` or `state/paused-agy`.
 
 ### Resume
 

@@ -88,6 +88,11 @@ tasks:
     interactive: true
     cmds: ['{{.COMPOSE}} run --rm --no-deps review-queue codex login --device-auth']
 
+  agy-login:
+    desc: First-time agy (Antigravity) login inside the container (paste the code from the printed URL; auth persists in the home volume), then prints the quota
+    interactive: true
+    cmds: ['{{.COMPOSE}} run --rm --no-deps review-queue agy --print=/usage']
+
   ssh-setup:
     desc: Generate a deploy key in the container home; register the printed pubkey with your forge
     cmds:
