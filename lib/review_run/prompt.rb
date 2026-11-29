@@ -11,11 +11,15 @@ module ReviewRun
                      'findings.json or a reply draft. Do not read or write anything in the version directory outside the ' \
                      'output directory above; another reviewer works there independently.'
 
-    def self.primary_note(dir)
-      "An independent discovery pass by another reviewer wrote `#{dir}/01-design-review.md` and `#{dir}/02-code-review.md`. " \
-        "Do not read anything under `#{dir}/` until your own code review is written. Then, before validation: add each code " \
-        'finding from that pass that is not already in your code review as a candidate, marked `Found by: second reviewer`, ' \
-        "and validate all candidates the same way. Weigh its design concerns in your summary. Do not modify files under `#{dir}/`."
+    def self.primary_note(dirs)
+      files = dirs.map { |d| "`#{d}/01-design-review.md` and `#{d}/02-code-review.md`" }.join('; ')
+      under = dirs.map { |d| "`#{d}/`" }.join(' or ')
+      marks = dirs.map { |d| "`Found by: #{File.basename(d)} pass`" }.join(', ')
+      "Other reviewers each ran an independent discovery pass and wrote #{files}. " \
+        "Do not read anything under #{under} until your own code review is written. Then, before validation: add each " \
+        'code finding from those passes that is not already in your code review as a candidate, marked with the pass ' \
+        "that found it (#{marks}), and validate all candidates the same way. Weigh their design concerns in your " \
+        "summary. Do not modify files under #{under}."
     end
 
     def self.render(manifest:, phase:, ctx:)

@@ -883,8 +883,10 @@ class RunnerTest < Minitest::Test
   end
 
   def both_plan(steps = {})
-    plan({ 'discovery' => { 'write' => %w[01-design-review.md 02-code-review.md], 'commit' => false },
-           'review' => { 'write' => ['05-summary.md'] } }.merge(steps))
+    discovery = %w[claude codex agy].to_h do |a|
+      ["discovery-#{a}", { 'write' => %w[01-design-review.md 02-code-review.md], 'commit' => false }]
+    end
+    plan(discovery.merge('review' => { 'write' => ['05-summary.md'] }).merge(steps))
   end
 
   def phase_agents
@@ -906,7 +908,7 @@ class RunnerTest < Minitest::Test
     ok = nil
     capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
     assert ok, output
-    assert_equal [%w[discovery codex], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
     d, rev = calls
     assert_equal "#{OUT_REL}/codex", d['outdir']
     assert d['discovery_note']
@@ -916,7 +918,7 @@ class RunnerTest < Minitest::Test
     refute rev['discovery_note']
     assert_includes prompts[0], "Do review for t1 into #{OUT_REL}/codex\n"
     assert_includes prompts[0], ReviewRun::Prompt::DISCOVERY_NOTE
-    assert_includes prompts[1], ReviewRun::Prompt.primary_note("#{OUT_REL}/codex")
+    assert_includes prompts[1], ReviewRun::Prompt.primary_note(["#{OUT_REL}/codex"])
     prompts.each { |pr| assert_includes pr, "\nRun without stopping for user input.\n" }
 
     assert_equal %W[#{OUT_REL}/codex/01-design-review.md #{OUT_REL}/codex/02-code-review.md],
@@ -924,19 +926,19 @@ class RunnerTest < Minitest::Test
     assert_includes git('log', '--format=%s'), 'review(t1): codex discovery (runner)'
     assert_equal '', dirty('p/findings')
     u = usage
-    assert_equal [%w[discovery codex ok gpt-6.2-astra], %w[review claude ok opus]], usage_rows('model')
+    assert_equal [%w[discovery-codex codex ok gpt-6.2-astra], %w[review claude ok opus]], usage_rows('model')
     assert_equal 'both', u['agent_mode']
     refute u.key?('degraded')
     refute u.key?('discovery_base')
-    assert_equal %w[01-discovery.jsonl 02-review.jsonl], Dir.children(File.join(@state, 'logs', 'p-t1-v2')).sort
+    assert_equal %w[01-discovery-codex.jsonl 02-review.jsonl], Dir.children(File.join(@state, 'logs', 'p-t1-v2')).sort
     assert_includes output, 'agent claude (both, discovery on codex)'
-    assert_includes output, '=== phase discovery (1 of 2), agent codex'
+    assert_includes output, '=== phase discovery-codex (1 of 2), agent codex'
   end
 
   def test_both_primary_codex
     both_setup('primary' => 'codex')
     assert run_topic, output
-    assert_equal [%w[discovery claude], %w[review codex]], phase_agents
+    assert_equal [%w[discovery-claude claude], %w[review codex]], phase_agents
     assert_equal "#{OUT_REL}/claude", calls[0]['outdir']
     assert calls[1]['note']
     assert_equal '', dirty("#{OUT_REL}/claude")
@@ -946,19 +948,19 @@ class RunnerTest < Minitest::Test
   def test_both_guard_fails_on_stray_write
     both_setup
     stray = "#{OUT_REL}/02-code-review.md"
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' } })
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' } })
     refute run_topic
-    assert_equal %w[discovery], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex], calls.map { |c| c['phase'] }
     msg = "discovery wrote outside #{OUT_REL}/codex: #{stray}"
     assert_includes output, msg
-    assert_equal [['discovery', 'codex', 'failed', msg]], usage_rows('reason')
+    assert_equal [['discovery-codex', 'codex', 'failed', msg]], usage_rows('reason')
     assert File.exist?(File.join(@ws, stray))
   end
 
   def test_both_guard_catches_committed_stray
     both_setup
     stray = "#{OUT_REL}/00-overview.md"
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' },
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' },
                                'commit_files' => true })
     refute run_topic
     assert_includes output, "discovery wrote outside #{OUT_REL}/codex: #{stray}"
@@ -972,25 +974,25 @@ class RunnerTest < Minitest::Test
     git('add', "#{OUT_REL}/old.md")
     git('commit', '-q', '-m', 'old')
     other = 'p/findings/t2/v1/x.md'
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, other) => 'x' },
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, other) => 'x' },
                                'commit_files' => true })
     assert run_topic, output
-    assert_equal %w[discovery review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
     assert_equal '', dirty(other)
-    assert_includes git('log', '--format=%s'), 'fake discovery files'
+    assert_includes git('log', '--format=%s'), 'fake discovery-codex files'
   end
 
   def test_both_resume_skips_discovery
     both_setup
     both_plan('review' => { 'write' => ['05-summary.md'], 'exit' => 1 })
     refute run_topic
-    assert_equal %w[discovery review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
 
     both_plan
     assert run_topic, output
-    assert_equal %w[discovery review review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex review review], calls.map { |c| c['phase'] }
     assert calls.last['note']
-    assert_includes output, 'skip discovery: codex/02-code-review.md exists'
+    assert_includes output, 'skip discovery-codex: codex/02-code-review.md exists'
     assert_equal %w[ok failed ok], usage['phases'].map { |p| p['status'] }
   end
 
@@ -1001,7 +1003,7 @@ class RunnerTest < Minitest::Test
     assert_equal [%w[review claude]], phase_agents
     refute calls.first['note']
     assert_empty @slept
-    assert_equal [['discovery', 'codex', 'skipped', 'usage limit (long)'], ['review', 'claude', 'ok', nil]],
+    assert_equal [['discovery-codex', 'codex', 'skipped', 'usage limit (long)'], ['review', 'claude', 'ok', nil]],
                  usage_rows('reason')
     assert_equal true, usage['degraded']
     refute usage.key?('discovery_base')
@@ -1012,7 +1014,7 @@ class RunnerTest < Minitest::Test
     ReviewRun::Pause.for(@state, 'codex').set(NOW + (3 * 86_400), by: 'other')
     both_plan('review' => { 'write' => ['05-summary.md'], 'exit' => 1 })
     refute run_topic(clock: -> { NOW })
-    assert_equal [%w[discovery codex skipped], %w[review claude failed]], usage_rows
+    assert_equal [%w[discovery-codex codex skipped], %w[review claude failed]], usage_rows
 
     ReviewRun::Pause.for(@state, 'codex').clear
     FileUtils.mkdir_p(outdir('codex'))
@@ -1020,7 +1022,7 @@ class RunnerTest < Minitest::Test
     both_plan
     assert run_topic(clock: -> { NOW }), output
     assert_equal [%w[review claude], %w[review claude]], phase_agents
-    assert_includes output, 'skip discovery: skipped earlier'
+    assert_includes output, 'skip discovery-codex: skipped earlier'
     refute calls.last['note']
     assert_equal true, usage['degraded']
   end
@@ -1029,35 +1031,35 @@ class RunnerTest < Minitest::Test
     both_setup
     stray = "#{OUT_REL}/05-summary.md"
     msg = "discovery wrote outside #{OUT_REL}/codex: #{stray}"
-    both_plan('discovery' => { 'write' => [], 'files' => { File.join(@ws, stray) => 'codex summary' },
+    both_plan('discovery-codex' => { 'write' => [], 'files' => { File.join(@ws, stray) => 'codex summary' },
                                'commit_files' => true })
     refute run_topic
-    assert_includes output, "FAILED: phase discovery: #{msg}"
-    assert_equal [['discovery', 'codex', 'failed', msg]], usage_rows('reason')
+    assert_includes output, "FAILED: phase discovery-codex: #{msg}"
+    assert_equal [['discovery-codex', 'codex', 'failed', msg]], usage_rows('reason')
     assert usage['discovery_base']
 
     both_plan
     refute run_topic
-    assert_includes output, "FAILED: phase discovery: #{msg}"
+    assert_includes output, "FAILED: phase discovery-codex: #{msg}"
     refute_includes output, 'skip review'
-    assert_equal %w[discovery discovery], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex discovery-codex], calls.map { |c| c['phase'] }
 
     git('rm', '-q', stray)
     git('commit', '-q', '-m', 'drop stray')
     assert run_topic, output
-    assert_equal [%w[discovery codex]] * 3 + [%w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex]] * 3 + [%w[review claude]], phase_agents
     refute usage.key?('discovery_base')
   end
 
   def test_both_guard_runs_on_session_failure
     both_setup
     stray = "#{OUT_REL}/00-overview.md"
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'exit' => 1,
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'exit' => 1,
                                'files' => { File.join(@ws, stray) => 'x' } })
     refute run_topic
     msg = "discovery wrote outside #{OUT_REL}/codex: #{stray}"
-    assert_includes output, "FAILED: phase discovery: #{msg}"
-    assert_equal [['discovery', 'codex', 'failed', msg]], usage_rows('reason')
+    assert_includes output, "FAILED: phase discovery-codex: #{msg}"
+    assert_equal [['discovery-codex', 'codex', 'failed', msg]], usage_rows('reason')
   end
 
   def test_both_guard_runs_before_long_skip
@@ -1067,15 +1069,15 @@ class RunnerTest < Minitest::Test
     FileUtils.mkdir_p(outdir)
     File.write(File.join(@ws, stray), "codex summary\n")
     git('add', stray)
-    git('commit', '-q', '-m', 'stray of a killed discovery')
+    git('commit', '-q', '-m', 'stray of a killed discovery-codex')
     File.write(outdir('usage.json'), JSON.generate('discovery_base' => base, 'phases' => [
-                                                     { 'phase' => 'discovery', 'agent' => 'codex', 'status' => 'limit',
+                                                     { 'phase' => 'discovery-codex', 'agent' => 'codex', 'status' => 'limit',
                                                        'cost_usd' => nil, 'duration_ms' => 1 }
                                                    ]))
     ReviewRun::Pause.for(@state, 'codex').set(NOW + (3 * 86_400), by: 'other')
     refute run_topic(clock: -> { NOW })
     assert_empty calls
-    assert_includes output, "FAILED: phase discovery: discovery wrote outside #{OUT_REL}/codex: #{stray}"
+    assert_includes output, "FAILED: phase discovery-codex: discovery wrote outside #{OUT_REL}/codex: #{stray}"
     refute_includes output, 'discovery skipped'
     assert_equal %w[limit failed], usage['phases'].map { |p| p['status'] }
     refute usage.key?('degraded')
@@ -1087,32 +1089,32 @@ class RunnerTest < Minitest::Test
     File.write(outdir('usage.json'), JSON.generate('discovery_base' => 'f' * 40, 'phases' => []))
     assert run_topic, output
     assert_includes output, 'WARNING: discovery base ffffffffffff not in history, guard starts from HEAD'
-    assert_equal %w[discovery review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
     refute usage.key?('discovery_base')
   end
 
   def test_both_discovery_long_limit_hit_skips
     both_setup
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
                                'limit_text' => "You've hit your usage limit. Try again in 3 days." })
     assert run_topic(clock: -> { NOW }), output
-    assert_equal [%w[discovery codex], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
     refute calls.last['note']
     assert_empty @slept
-    assert_equal [%w[discovery codex limit], %w[discovery codex skipped], %w[review claude ok]], usage_rows
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex skipped], %w[review claude ok]], usage_rows
     assert_equal true, usage['degraded']
     assert File.exist?(codex_pause_file)
   end
 
   def test_both_discovery_short_limit_waits
     both_setup
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
                                'limit_text' => "You've hit your usage limit. Try again in 1 hour." })
     assert run_topic(clock: -> { NOW }), output
     assert_equal [3720], @slept
-    assert_equal [%w[discovery codex], %w[discovery codex], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[discovery-codex codex], %w[review claude]], phase_agents
     assert calls.last['note']
-    assert_equal [%w[discovery codex limit], %w[discovery codex ok], %w[review claude ok]], usage_rows
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex ok], %w[review claude ok]], usage_rows
     refute usage.key?('degraded')
     refute File.exist?(codex_pause_file)
   end
@@ -1123,13 +1125,13 @@ class RunnerTest < Minitest::Test
     both_plan('review' => { 'write' => ['05-summary.md'], 'limit_times' => 1, 'limit_agent' => 'claude',
                             'limit_event' => LIMIT_EVENT.merge('resetsAt' => reset, 'rateLimitType' => 'seven_day') })
     assert run_topic(clock: -> { NOW }), output
-    assert_equal [%w[discovery codex], %w[review claude], %w[review codex]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review claude], %w[review codex]], phase_agents
     assert calls[1]['note']
     refute calls[2]['note']
     assert_empty @slept
-    assert_equal [%w[discovery codex ok], %w[review claude limit], %w[review codex ok]], usage_rows
+    assert_equal [%w[discovery-codex codex ok], %w[review claude limit], %w[review codex ok]], usage_rows
     assert_equal true, usage['degraded']
-    assert_includes output, 'primary claude long-limited, review runs on codex alone'
+    assert_includes output, 'primary claude long-limited, review runs on codex'
     assert File.exist?(pause_file)
   end
 
@@ -1137,7 +1139,7 @@ class RunnerTest < Minitest::Test
     both_setup
     ReviewRun::Pause.for(@state, 'claude').set(NOW + (3 * 86_400), by: 'other')
     assert run_topic(clock: -> { NOW }), output
-    assert_equal [%w[discovery codex], %w[review codex]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review codex]], phase_agents
     refute calls.last['note']
     assert_equal true, usage['degraded']
   end
@@ -1150,7 +1152,7 @@ class RunnerTest < Minitest::Test
     assert_equal [2 * 86_400], @slept
     assert_equal [%w[review codex]], phase_agents
     refute calls.last['note']
-    assert_equal [%w[discovery codex skipped], %w[review codex ok]], usage_rows
+    assert_equal [%w[discovery-codex codex skipped], %w[review codex ok]], usage_rows
     assert_equal true, usage['degraded']
   end
 
@@ -1160,7 +1162,7 @@ class RunnerTest < Minitest::Test
                             'limit_event' => LIMIT_EVENT })
     assert run_topic(clock: -> { NOW }), output
     assert_equal [1120], @slept
-    assert_equal [%w[discovery codex], %w[review claude], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review claude], %w[review claude]], phase_agents
     assert calls.last['note']
     refute usage.key?('degraded')
   end
@@ -1198,7 +1200,7 @@ class RunnerTest < Minitest::Test
     File.chmod(0o755, File.join(stub, 'git'))
     ENV['PATH'] = "#{stub}:#{path}"
     assert run_topic, output
-    assert_equal %w[discovery review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
   ensure
     ENV['PATH'] = path
   end
@@ -1212,7 +1214,7 @@ class RunnerTest < Minitest::Test
     File.write(outdir('old.md'), "edited\n")
     File.write(outdir('discussion.txt'), "thread\n")
     assert run_topic, output
-    assert_equal [%w[discovery codex], %w[review claude]], phase_agents
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
     refute File.exist?(outdir('codex', 'discussion.txt'))
     refute usage.key?('discovery_dirty')
   end
@@ -1223,18 +1225,18 @@ class RunnerTest < Minitest::Test
     File.write(outdir('discussion.txt'), "thread\n")
     stray = "#{OUT_REL}/00-overview.md"
     msg = "discovery wrote outside #{OUT_REL}/codex: #{stray}"
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' } })
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' } })
     refute run_topic
     assert_includes output, msg
     assert_equal ["#{OUT_REL}/discussion.txt"], usage['discovery_dirty']
 
     both_plan
     refute run_topic
-    assert_includes output, "FAILED: phase discovery: #{msg}"
+    assert_includes output, "FAILED: phase discovery-codex: #{msg}"
 
     FileUtils.rm_f(File.join(@ws, stray))
     assert run_topic, output
-    assert_equal %w[discovery discovery discovery review], calls.map { |c| c['phase'] }
+    assert_equal %w[discovery-codex discovery-codex discovery-codex review], calls.map { |c| c['phase'] }
     refute usage.key?('discovery_dirty')
   end
 
@@ -1252,7 +1254,7 @@ class RunnerTest < Minitest::Test
     ok = nil
     capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
     assert ok, output
-    assert_equal [['discovery', "thread\n"], ['review', "thread\n"]], seen
+    assert_equal [['discovery-codex', "thread\n"], ['review', "thread\n"]], seen
     assert calls.first['replay_note']
     assert_includes git('ls-files', "#{OUT_REL}/codex"), "#{OUT_REL}/codex/discussion.txt"
     assert_equal '', dirty("#{OUT_REL}/codex")
@@ -1270,12 +1272,12 @@ class RunnerTest < Minitest::Test
 
   def test_both_skipped_discovery_commits_subdir
     both_setup
-    both_plan('discovery' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
                                'limit_text' => "You've hit your usage limit. Try again in 3 days." })
     partial = outdir('codex', '00-overview.md')
     r = runner(clock: -> { NOW })
     r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
-      if phase.name == 'discovery'
+      if phase.name == 'discovery-codex'
         FileUtils.mkdir_p(File.dirname(partial))
         File.write(partial, "partial\n")
       end
@@ -1284,7 +1286,7 @@ class RunnerTest < Minitest::Test
     ok = nil
     capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
     assert ok, output
-    assert_equal [%w[discovery codex limit], %w[discovery codex skipped], %w[review claude ok]], usage_rows
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex skipped], %w[review claude ok]], usage_rows
     assert_equal "#{OUT_REL}/codex/00-overview.md\n", git('ls-files', "#{OUT_REL}/codex")
     assert_equal '', dirty('p/findings')
   end
@@ -1297,7 +1299,7 @@ class RunnerTest < Minitest::Test
     git('commit', '-q', '-m', 'finished')
     assert run_topic, output
     assert_empty calls
-    assert_includes output, 'skip discovery: review: 05-summary.md exists'
+    assert_includes output, 'skip discovery-codex: review: 05-summary.md exists'
     refute File.exist?(outdir('codex'))
     refute File.exist?(outdir('usage.json'))
   end
@@ -1307,6 +1309,106 @@ class RunnerTest < Minitest::Test
     assert run_topic(agent: 'claude'), output
     assert_equal [%w[a claude], %w[b claude], %w[c claude]], phase_agents
     assert_includes runner.render(project: 'p', topic: 't1', phase: 'a'), "Do a for t1 into #{OUT_REL}\n"
+  end
+
+  def all_setup(review = {})
+    both_setup({ 'agent' => 'all' }.merge(review))
+  end
+
+  def capture_prompts(r)
+    prompts = []
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      prompts << prompt
+      super(rv, phase, prompt, log, usage)
+    end
+    prompts
+  end
+
+  def test_all_three_runs_discoveries_then_primary
+    all_setup
+    r = runner
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]], phase_agents
+    assert_equal ["#{OUT_REL}/codex", "#{OUT_REL}/agy", OUT_REL], calls.map { |c| c['outdir'] }
+    assert_equal [true, true, false], calls.map { |c| c['discovery_note'] }
+    assert_equal [false, false, true], calls.map { |c| c['note'] }
+    assert_includes prompts[2], ReviewRun::Prompt.primary_note(["#{OUT_REL}/codex", "#{OUT_REL}/agy"])
+    log = git('log', '--format=%s')
+    assert_includes log, 'review(t1): codex discovery (runner)'
+    assert_includes log, 'review(t1): agy discovery (runner)'
+    assert_equal '', dirty('p/findings')
+    u = usage
+    assert_equal 'all', u['agent_mode']
+    assert_equal %w[claude codex agy], u['agents']
+    refute u.key?('degraded')
+    assert_equal [%w[discovery-codex codex ok], %w[discovery-agy agy ok], %w[review claude ok]], usage_rows
+    assert_includes output, 'agent claude (all, discovery on codex, agy)'
+    assert_includes output, '=== phase discovery-agy (2 of 3), agent agy'
+  end
+
+  def test_all_guard_flags_write_into_other_discovery_dir
+    all_setup
+    stray = "#{OUT_REL}/codex/x.md"
+    both_plan('discovery-agy' => { 'write' => ['02-code-review.md'], 'files' => { File.join(@ws, stray) => 'x' } })
+    refute run_topic
+    assert_equal %w[discovery-codex discovery-agy], calls.map { |c| c['phase'] }
+    assert_includes output, "discovery wrote outside #{OUT_REL}/agy: #{stray}"
+  end
+
+  def test_all_long_limited_discovery_skips_only_it
+    all_setup
+    ReviewRun::Pause.for(@state, 'agy').set(NOW + (3 * 86_400), by: 'other')
+    r = runner(clock: -> { NOW })
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
+    assert_includes prompts.last, ReviewRun::Prompt.primary_note(["#{OUT_REL}/codex"])
+    assert_equal [%w[discovery-codex codex ok], %w[discovery-agy agy skipped], %w[review claude ok]], usage_rows
+    assert_equal true, usage['degraded']
+  end
+
+  def test_all_primary_long_limited_runs_on_next
+    all_setup
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + (3 * 86_400), by: 'other')
+    r = runner(clock: -> { NOW })
+    prompts = capture_prompts(r)
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review codex]], phase_agents
+    assert_includes prompts.last, ReviewRun::Prompt.primary_note(["#{OUT_REL}/agy"])
+    refute_includes prompts.last, "#{OUT_REL}/codex/01-design-review.md"
+    assert_equal true, usage['degraded']
+    assert_includes output, 'primary claude long-limited, review runs on codex'
+  end
+
+  def test_all_single_pool_runs_primary_only
+    all_setup('agents' => %w[claude])
+    assert run_topic, output
+    assert_equal [%w[review claude]], phase_agents
+    refute calls.first['note']
+    refute calls.first['discovery_note']
+    assert_equal [%w[review claude ok]], usage_rows
+  end
+
+  def test_old_discovery_entry_resumes_by_output
+    both_setup
+    FileUtils.mkdir_p(outdir('codex'))
+    %w[01-design-review.md 02-code-review.md].each { |f| File.write(outdir('codex', f), "old\n") }
+    File.write(outdir('usage.json'), JSON.generate('agent_mode' => 'both', 'phases' => [
+                                                     { 'phase' => 'discovery', 'agent' => 'codex', 'status' => 'ok' }
+                                                   ]))
+    git('add', '-A', '--', OUT_REL)
+    git('commit', '-q', '-m', 'old both review, discovery done')
+    assert run_topic, output
+    assert_equal [%w[review claude]], phase_agents
+    assert calls.first['note']
+    assert_includes output, 'skip discovery-codex: codex/02-code-review.md exists'
   end
 
   # agy /usage answer: Gemini group only

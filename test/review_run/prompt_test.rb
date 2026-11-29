@@ -95,10 +95,22 @@ class PromptTest < Minitest::Test
   end
 
   def test_primary_note
-    note = ReviewRun::Prompt.primary_note('p/findings/t1/v2/codex')
+    note = ReviewRun::Prompt.primary_note(['p/findings/t1/v2/codex'])
+    assert_includes note, 'independent discovery pass'
     assert_includes note, '`p/findings/t1/v2/codex/01-design-review.md` and `p/findings/t1/v2/codex/02-code-review.md`'
     assert_includes note, 'Do not read anything under `p/findings/t1/v2/codex/` until'
     assert_includes note, 'Do not modify files under `p/findings/t1/v2/codex/`.'
+    assert_includes note, '`Found by: codex pass`'
+  end
+
+  def test_primary_note_lists_dirs
+    note = ReviewRun::Prompt.primary_note(%w[p/findings/t1/v2/codex p/findings/t1/v2/agy])
+    %w[codex agy].each do |a|
+      assert_includes note, "`p/findings/t1/v2/#{a}/01-design-review.md` and `p/findings/t1/v2/#{a}/02-code-review.md`"
+      assert_includes note, "`Found by: #{a} pass`"
+    end
+    assert_includes note, 'Do not read anything under `p/findings/t1/v2/codex/` or `p/findings/t1/v2/agy/` until'
+    assert_includes note, 'Do not modify files under `p/findings/t1/v2/codex/` or `p/findings/t1/v2/agy/`.'
   end
 
   def test_prev_dir_shown

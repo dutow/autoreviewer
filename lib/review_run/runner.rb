@@ -32,7 +32,7 @@ module ReviewRun
                   'WARNING: OPENAI_API_KEY/CODEX_API_KEY is set; codex exec may bill the API key'],
       'agy' => [%w[GEMINI_API_KEY], 'WARNING: GEMINI_API_KEY is set; agy may bill the API key']
     }.freeze
-    DISCOVERY = 'discovery'.freeze
+    DISCOVERY = 'discovery-'.freeze
     DISCOVERY_OUTPUT = '02-code-review.md'.freeze
     DISCOVERY_SKIP = 'usage limit (long)'.freeze
 
@@ -67,7 +67,7 @@ module ReviewRun
     def run_topic(project:, topic:, route: nil)
       warn_api_key
       rv = load_review(project, topic, route)
-      rv.phases = both_phases(rv) if both?(rv)
+      rv.phases = multi_phases(rv) if multi?(rv)
       warn_agent_keys(rv)
       rel = FindingsDir.prepare(base_dir: @base_dir, project_dir: project_dir(project), topic: topic)
       raise RunError, 'could not prepare findings dir' unless rel
@@ -182,7 +182,7 @@ module ReviewRun
     def agent_desc(rv)
       desc = rv.agents.mode
       desc += ', forced' if @forced
-      desc += ", discovery on #{rv.agents.secondary}" if both?(rv)
+      desc += ", discovery on #{rv.agents.secondaries.join(', ')}" if multi?(rv) && rv.agents.secondaries.any?
       if switchable?(rv)
         now = @clock.call
         paused = Agents::NAMES.select { |a| @pauses[a].active?(now) }
@@ -245,8 +245,8 @@ module ReviewRun
     end
 
     def commit_output(rv, phase)
-      if discovery?(rv, phase)
-        return commit([discovery_dir(rv)], "review(#{rv.topic}): #{rv.agents.secondary} discovery (runner)")
+      if (agent = discovery_agent(rv, phase))
+        return commit([discovery_dir(rv, agent)], "review(#{rv.topic}): #{agent} discovery (runner)")
       end
       return true unless phase.output
 
@@ -254,18 +254,19 @@ module ReviewRun
     end
 
     def run_phase(rv, phase, idx, usage)
-      discovery = discovery?(rv, phase)
-      rv.agent = discovery ? rv.agents.secondary : rv.agents.primary if both?(rv)
+      found_by = discovery_agent(rv, phase)
+      discovery = !found_by.nil?
+      rv.agent = found_by || rv.agents.primary if multi?(rv)
       log = File.join(@state_dir, 'logs', "#{rv.window}-v#{rv.version}", format('%02d-%s.jsonl', idx + 1, phase.name))
       effort = rv.agents.effort(rv.agent, phase)
       say "=== phase #{phase.name} (#{idx + 1} of #{rv.phases.size}), agent #{rv.agent}, " \
           "model #{rv.agents.model(rv.agent, phase)}#{", effort #{effort}" if effort}"
-      base = discovery_base(rv, usage) if discovery
+      base = discovery_base(rv, found_by, usage) if discovery
       started, result, status, reason = run_past_limit(rv, phase, log, usage) do
-        seed_discussion(rv) if discovery && @replay
+        seed_discussion(rv, found_by) if discovery && @replay
         Prompt.render(manifest: rv.manifest, phase: phase, ctx: phase_context(rv, phase, idx, usage))
       end
-      stray = discovery_guard(rv, base, usage.discovery_dirty.to_a) if discovery
+      stray = discovery_guard(rv, found_by, base, usage.discovery_dirty.to_a) if discovery
       return skip_discovery(rv, phase, usage) if reason == DISCOVERY_SKIP && !stray
 
       reason = stray || reason || phase_failure(rv, phase, result, status)
@@ -306,7 +307,7 @@ module ReviewRun
       hits = 0
       notified = false
       loop do
-        return [@clock.call, nil, nil, DISCOVERY_SKIP] unless both_pick(rv, phase, usage)
+        return [@clock.call, nil, nil, DISCOVERY_SKIP] unless multi_pick(rv, phase, usage)
 
         pause = @pauses[rv.agent]
         started = @clock.call
@@ -327,7 +328,7 @@ module ReviewRun
                       started_at: started, agent: rv.agent)
           usage.write
         end
-        next if switch_agent(rv) || both_long_limit?(rv, phase, until_t)
+        next if switch_agent(rv) || multi_long_limit?(rv, phase, until_t)
 
         notified ||= notify_long_limit(rv, until_t)
         wait_for_reset(rv, phase, until_t, hits)
@@ -407,79 +408,91 @@ module ReviewRun
       @versions[agent] ||= @sessions[agent].version
     end
 
-    # both: the route's one phase runs twice, as discovery on the secondary into
-    # <outdir>/<secondary>/, then as itself on the primary
+    # all/both: the route's one phase runs as discovery on each secondary into <outdir>/<agent>/,
+    # pool order, then as itself on the primary
 
-    def both?(rv)
-      !@forced && rv.agents.mode == 'both'
+    def multi?(rv)
+      !@forced && rv.agents.multi?
+    end
+
+    # agent of a discovery phase, nil for other phases
+    def discovery_agent(rv, phase)
+      phase.name.delete_prefix(DISCOVERY) if multi?(rv) && phase.name.start_with?(DISCOVERY)
     end
 
     def discovery?(rv, phase)
-      both?(rv) && phase.name == DISCOVERY
+      !discovery_agent(rv, phase).nil?
     end
 
-    def discovery_dir(rv)
-      File.join(rv.outdir, rv.agents.secondary)
+    def discovery_dir(rv, agent)
+      File.join(rv.outdir, agent)
     end
 
-    def both_phases(rv)
-      raise RunError, 'review.agent both needs a one-phase route' unless rv.phases.size == 1
+    def multi_phases(rv)
+      raise RunError, "review.agent #{rv.agents.mode} needs a one-phase route" unless rv.phases.size == 1
 
       ph = rv.phases.first
-      [Phase.new(**ph.to_h.merge(name: DISCOVERY, output: "#{rv.agents.secondary}/#{DISCOVERY_OUTPUT}")), ph]
+      rv.agents.secondaries.map do |a|
+        Phase.new(**ph.to_h.merge(name: "#{DISCOVERY}#{a}", output: "#{a}/#{DISCOVERY_OUTPUT}"))
+      end + [ph]
     end
 
-    # each both session runs the whole one-phase prompt, so the header says 1 of 1
+    # each session runs the whole one-phase prompt, so the header says 1 of 1
     def phase_context(rv, phase, idx, usage)
       ctx = context(rv, idx)
-      return ctx unless both?(rv)
+      return ctx unless multi?(rv)
 
       ctx.index = ctx.total = 1
-      if phase.name == DISCOVERY
-        ctx.outdir = discovery_dir(rv)
+      if (agent = discovery_agent(rv, phase))
+        ctx.outdir = discovery_dir(rv, agent)
         ctx.note = Prompt::DISCOVERY_NOTE
-      elsif rv.agent == rv.agents.primary && discovered?(rv, usage)
-        ctx.note = Prompt.primary_note(discovery_dir(rv))
+      elsif (dirs = discovered_dirs(rv, usage)).any?
+        ctx.note = Prompt.primary_note(dirs)
       end
       ctx
     end
 
-    def discovered?(rv, usage)
-      usage.last_status(DISCOVERY) != 'skipped' &&
-        File.exist?(File.join(@workspace_dir, discovery_dir(rv), DISCOVERY_OUTPUT))
+    # finished discoveries of the other agents, fed to the review
+    def discovered_dirs(rv, usage)
+      rv.agents.secondaries.filter_map do |a|
+        next if a == rv.agent || usage.last_status("#{DISCOVERY}#{a}") == 'skipped'
+
+        dir = discovery_dir(rv, a)
+        dir if File.exist?(File.join(@workspace_dir, dir, DISCOVERY_OUTPUT))
+      end
     end
 
-    # sets the agent before each try; false: skip discovery, the secondary is long-limited.
-    # The review runs on the primary unless it is long-limited, then on the other one;
-    # both long-limited: wait for the earlier reset.
-    def both_pick(rv, phase, usage)
-      return true unless both?(rv)
+    # sets the agent before each try; false: skip the discovery, its agent is long-limited.
+    # The review runs on the primary unless it is long-limited, then on the first other pool agent
+    # that is not; all long-limited: wait for the earliest reset.
+    def multi_pick(rv, phase, usage)
+      return true unless multi?(rv)
 
       now = @clock.call
-      return !@pauses[rv.agent].long?(now) if phase.name == DISCOVERY
+      return !@pauses[rv.agent].long?(now) if discovery?(rv, phase)
 
       primary = rv.agents.primary
-      other = rv.agents.secondary
-      agent = [primary, other].find { |a| !@pauses[a].long?(now) } || wait_for_earlier(primary, other, now)
-      if agent == other && rv.agent != other
-        say "primary #{primary} long-limited, review runs on #{other} alone"
+      order = [primary] + rv.agents.secondaries
+      agent = order.find { |a| !@pauses[a].long?(now) } || wait_for_earliest(order, now)
+      if agent != primary && rv.agent != agent
+        say "primary #{primary} long-limited, review runs on #{agent}"
         usage.degraded!
       end
       rv.agent = agent
       true
     end
 
-    # not waited out: both_pick degrades on the next try
-    def both_long_limit?(rv, phase, until_t)
-      return false unless both?(rv) && until_t - @clock.call > Pause::LONG
+    # not waited out: multi_pick degrades on the next try
+    def multi_long_limit?(rv, phase, until_t)
+      return false unless multi?(rv) && until_t - @clock.call > Pause::LONG
 
       say "#{rv.agent} usage limit in phase #{phase.name}, paused until #{fmt_time(until_t)}"
       true
     end
 
-    def wait_for_earlier(primary, other, now)
-      agent, t = [primary, other].map { |a| [a, @pauses[a].until_time || now] }.min_by(&:last)
-      say "#{primary} and #{other} long-limited, waiting for #{agent} until #{fmt_time(t)}"
+    def wait_for_earliest(agents, now)
+      agent, t = agents.map { |a| [a, @pauses[a].until_time || now] }.min_by(&:last)
+      say "#{agents.join(' and ')} long-limited, waiting for #{agent} until #{fmt_time(t)}"
       @sleeper.call([(t - now).ceil, 0].max)
       agent
     end
@@ -493,13 +506,13 @@ module ReviewRun
       usage.write
       return true if commit_output(rv, phase)
 
-      fail_review(rv.project, rv.topic, "could not commit #{discovery_dir(rv)}")
+      fail_review(rv.project, rv.topic, "could not commit #{discovery_dir(rv, rv.agent)}")
     end
 
     # replay: the discussion as of the original review, where discovery looks for it
-    def seed_discussion(rv)
+    def seed_discussion(rv, agent)
       src = File.join(@workspace_dir, rv.outdir, 'discussion.txt')
-      dst = File.join(@workspace_dir, discovery_dir(rv), 'discussion.txt')
+      dst = File.join(@workspace_dir, discovery_dir(rv, agent), 'discussion.txt')
       return if !File.file?(src) || File.exist?(dst)
 
       FileUtils.mkdir_p(File.dirname(dst))
@@ -508,7 +521,7 @@ module ReviewRun
 
     # kept in usage.json until discovery is done, so a resumed discovery still sees
     # strays committed by an earlier try; so are the paths dirty before the first try
-    def discovery_base(rv, usage)
+    def discovery_base(rv, agent, usage)
       base = usage.discovery_base
       if base && !git('cat-file', '-e', "#{base}^{commit}").first
         say "WARNING: discovery base #{base[0, 12]} not in history, guard starts from HEAD"
@@ -518,7 +531,7 @@ module ReviewRun
         dirty = dirty_paths(rv)
         raise RunError, 'git status failed' unless dirty
 
-        usage.discovery_dirty = outside_discovery(rv, dirty)
+        usage.discovery_dirty = outside_discovery(rv, agent, dirty)
       end
       usage.discovery_base = base || head
       usage.write
@@ -527,14 +540,14 @@ module ReviewRun
 
     # runs on every discovery exit: changes under outdir since base (committed, staged, untracked)
     # outside the discovery subdir; no revert, the agent may have committed them
-    def discovery_guard(rv, base, dirty_before)
+    def discovery_guard(rv, agent, base, dirty_before)
       ok, committed = git('diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--', rv.outdir,
                           stdout_only: true)
       status = dirty_paths(rv)
       return 'discovery guard: git failed' unless ok && status
 
-      stray = outside_discovery(rv, committed.split("\0") + status) - dirty_before
-      "discovery wrote outside #{discovery_dir(rv)}: #{stray.join(', ')}" unless stray.empty?
+      stray = outside_discovery(rv, agent, committed.split("\0") + status) - dirty_before
+      "discovery wrote outside #{discovery_dir(rv, agent)}: #{stray.join(', ')}" unless stray.empty?
     end
 
     # staged, modified or untracked under outdir; false when git fails
@@ -544,8 +557,8 @@ module ReviewRun
       ok && status.split("\0").map { |e| e[3..] }
     end
 
-    def outside_discovery(rv, paths)
-      own = "#{discovery_dir(rv)}/"
+    def outside_discovery(rv, agent, paths)
+      own = "#{discovery_dir(rv, agent)}/"
       exempt = %w[metadata.json usage.json].map { |f| File.join(rv.outdir, f) }
       paths.uniq.reject { |f| f.start_with?(own) || exempt.include?(f) }
     end

@@ -59,11 +59,6 @@ module ReviewRun
         multi? ? @pool - [@primary] : []
       end
 
-      # TODO(task 4): drop with the two-agent both code
-      def secondary
-        secondaries.first || Agents.rotate(NAMES, @primary).first
-      end
-
       def model(agent, phase)
         @per_agent.dig(agent, 'model') || (agent == 'claude' ? phase.model : DEFAULTS.dig(agent, 'model'))
       end
