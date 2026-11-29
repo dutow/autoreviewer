@@ -108,6 +108,10 @@ A refusal pauses nothing, it is about this patch:
 
 A review where an agent refused or was skipped is degraded.
 
+Every session's prompt header names its agent (`Agent: codex`).
+The review commands have each finding in `03-review-validated.md`, and each finding the summary names, carry `**Found by:** <agents>`: the header's agent for its own findings, plus the discovery pass (its subdir name) for findings that pass reported.
+`bin/findings-metadata` turns those lines into per-finding and per-agent credits in `findings.json` (see [workspace.md](workspace.md)); a custom review command should keep the line.
+
 `claude`, `codex` and `agy` never switch: a limit waits for the reset, and one more than 12 hours away also opens a tmux window `LIMIT-<agent>`.
 `bin/review-run --agent claude|codex|agy` forces one agent for a run, whatever the mode, with no switching; an `all` project then takes any route.
 codex and agy need their CLI logged in (see [setup.md](setup.md)); add them to a project only after that.
