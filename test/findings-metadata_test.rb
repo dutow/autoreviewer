@@ -479,6 +479,18 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def test_credits_unique_only_with_several_agents
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding: a\n**Severity:** BUG\n**Post-worthiness:** POST -- x\n"
+      v = version_dir(dir, validated: md, usage: usage_of(%w[review codex]))
+      fm.write_credits(v)
+      assert_equal({ 'reported' => 1, 'unique' => 0, 'post' => 1, 'withdrawn' => 0 }, credits_json(v)['credits']['codex'])
+      v = version_dir(dir, validated: md, usage: usage_of(%w[discovery-codex codex], %w[review claude]))
+      fm.write_credits(v)
+      assert_equal 1, credits_json(v)['credits']['claude']['unique']
+    end
+  end
+
   def test_credits_garbage_validated
     with_workspace do |fm, dir|
       v = version_dir(dir, validated: "random\n### Finding: outside any section\n\x00junk",
