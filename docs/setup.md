@@ -198,7 +198,7 @@ A failed phase stops the review, prints `FAILED: <reason>`, and opens a tmux win
   agy reports tokens of the main conversation only; the runner adds those of its direct subagents from their transcripts.
   Runs cut short by the usage limit are in it too, with status `limit`, so the totals are the full cost of the review.
   A re-run that runs no phase leaves `usage.json` as it is, and creates none.
-  The webapp shows the cost on the review, and per-day totals (first review vs re-review, by project and route) on `/costs`.
+  The webapp shows the cost on the review page, and per-day totals (first review vs re-review, by project and route) on `/costs`; the review lists show no cost.
 
 ### Usage limit pause
 

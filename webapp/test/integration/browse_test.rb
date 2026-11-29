@@ -260,13 +260,13 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.files a", { text: /findings\.json/, count: 0 }
   end
 
-  test "cost column and usage section" do
-    get "/?versions=all"
-    rows = css_select("table.reviews tbody tr")
-    v2 = rows.find { |tr| tr.text.include?("t1") && tr.text.include?("v2") }
-    assert_includes v2.text, "$1.23"
-    v1 = rows.find { |tr| tr.text.include?("t1") && tr.text.include?("v1") }
-    refute_includes v1.text, "$"
+  test "no cost in index tables, usage section on the version page" do
+    ["/?versions=all", "/p/alpha"].each do |path|
+      get path
+      assert_response :success
+      assert_select "table.reviews th", { text: "Cost", count: 0 }, path
+      refute_includes css_select("table.reviews tbody").text, "$", path
+    end
 
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.usage"
