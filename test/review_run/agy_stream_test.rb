@@ -74,7 +74,29 @@ class AgyStreamTest < Minitest::Test
     ['The model produced an invalid tool call.', 'context window exceeded'].each do |t|
       refute error_result(t).limit_hit?, t
     end
-    assert_nil error_result('You have exhausted your quota on this model.').limit_reset(Time.now)
+  end
+
+  def test_limit_reset_from_quota_after
+    now = Time.utc(2026, 11, 29, 10)
+    r = error_result('You have exhausted your quota on this model.')
+    assert_equal now + 3600, r.limit_reset(now)
+    r.quota_after = { 'group' => 'Gemini Models', 'five_hour' => 0.0, 'weekly' => 0.0,
+                      'resets' => { 'five_hour' => now + 600, 'weekly' => now + 86_400 } }
+    assert_equal now + 86_400, r.limit_reset(now)
+    r.quota_after = { 'group' => 'Gemini Models', 'five_hour' => 0.0, 'weekly' => 0.4,
+                      'resets' => { 'five_hour' => now + 600, 'weekly' => now + 86_400 } }
+    assert_equal now + 600, r.limit_reset(now)
+    r.quota_after = { 'group' => 'Gemini Models', 'five_hour' => 0.2, 'weekly' => 0.4, 'resets' => {} }
+    assert_equal now, r.limit_reset(now)
+  end
+
+  def test_extra_fields
+    r = result(events('agy-sample.jsonl'))
+    assert_equal({ 'thinking_tokens' => 706 }, r.extra)
+    r.quota_before = { 'group' => 'Gemini Models', 'five_hour' => 0.9, 'weekly' => 0.95, 'resets' => {} }
+    r.quota_after = { 'group' => 'Gemini Models', 'five_hour' => 0.8, 'weekly' => 0.94, 'resets' => {} }
+    assert_equal({ 'group' => 'Gemini Models', 'before' => { 'five_hour' => 0.9, 'weekly' => 0.95 },
+                   'after' => { 'five_hour' => 0.8, 'weekly' => 0.94 } }, r.extra['quota'])
   end
 
   def test_format_events

@@ -11,6 +11,7 @@ require_relative 'usage'
 require_relative 'findings_dir'
 require_relative 'session'
 require_relative 'codex_session'
+require_relative 'agy_session'
 require_relative 'pause'
 require_relative 'agents'
 
@@ -26,7 +27,11 @@ module ReviewRun
     LIMIT_MIN_WAIT = 300
     CHILD_ENV = Session::CHILD_ENV
     API_KEY_WARNING = 'WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key'.freeze
-    CODEX_KEY_WARNING = 'WARNING: OPENAI_API_KEY/CODEX_API_KEY is set; codex exec may bill the API key'.freeze
+    KEY_WARNINGS = {
+      'codex' => [%w[OPENAI_API_KEY CODEX_API_KEY],
+                  'WARNING: OPENAI_API_KEY/CODEX_API_KEY is set; codex exec may bill the API key'],
+      'agy' => [%w[GEMINI_API_KEY], 'WARNING: GEMINI_API_KEY is set; agy may bill the API key']
+    }.freeze
     DISCOVERY = 'discovery'.freeze
     DISCOVERY_OUTPUT = '02-code-review.md'.freeze
     DISCOVERY_SKIP = 'usage limit (long)'.freeze
@@ -37,8 +42,8 @@ module ReviewRun
     CommitPhase = Struct.new(:name, :model, :effort)
 
     # agent: force one agent for every run, no switching
-    def initialize(base_dir:, workspace_dir:, state_dir:, claude_bin: 'claude', codex_bin: 'codex', agent: nil,
-                   out: $stdout, sleeper: ->(s) { sleep s }, clock: -> { Time.now }, replay: false)
+    def initialize(base_dir:, workspace_dir:, state_dir:, claude_bin: 'claude', codex_bin: 'codex', agy_bin: 'agy',
+                   agent: nil, out: $stdout, sleeper: ->(s) { sleep s }, clock: -> { Time.now }, replay: false)
       raise ArgumentError, "unknown agent #{agent.inspect}" if agent && !Agents::NAMES.include?(agent)
 
       @replay = replay
@@ -46,13 +51,14 @@ module ReviewRun
       @workspace_dir = workspace_dir
       @state_dir = state_dir
       @forced = agent
-      @bins = { 'claude' => claude_bin, 'codex' => codex_bin }
+      @bins = { 'claude' => claude_bin, 'codex' => codex_bin, 'agy' => agy_bin }
       @out = out
       @sleeper = sleeper
       @clock = clock
       @sessions = {
         'claude' => Session.new(claude_bin: claude_bin, workspace_dir: workspace_dir, out: out),
-        'codex' => CodexSession.new(codex_bin: codex_bin, workspace_dir: workspace_dir, out: out)
+        'codex' => CodexSession.new(codex_bin: codex_bin, workspace_dir: workspace_dir, out: out),
+        'agy' => AgySession.new(agy_bin: agy_bin, workspace_dir: workspace_dir, out: out)
       }
       @versions = {}
       @pauses = Agents::NAMES.to_h { |a| [a, Pause.for(state_dir, a)] }
@@ -62,14 +68,15 @@ module ReviewRun
       warn_api_key
       rv = load_review(project, topic, route)
       rv.phases = both_phases(rv) if both?(rv)
-      warn_codex_key(rv)
+      warn_agent_keys(rv)
       rel = FindingsDir.prepare(base_dir: @base_dir, project_dir: project_dir(project), topic: topic)
       raise RunError, 'could not prepare findings dir' unless rel
 
       rv.outdir = File.join(project, rel)
       outdir_abs = File.join(@workspace_dir, rv.outdir)
       usage = Usage.new(path: File.join(outdir_abs, 'usage.json'), route: rv.route,
-                        claude_version: version('claude'), out: @out, agent_mode: rv.agents.mode)
+                        claude_version: version('claude'), out: @out, agent_mode: rv.agents.mode,
+                        agents: (rv.agents.pool if !@forced && !single_agent?(rv)))
       rv.agent = pick_agent(rv, usage)
       say "=== review #{project}/#{topic} v#{rv.version}, route #{rv.route}, #{rv.phases.size} phases, " \
           "#{agent_desc(rv)}"
@@ -273,6 +280,7 @@ module ReviewRun
       usage.add(phase: phase.name, model: rv.agents.model(rv.agent, phase), result: result, started_at: started,
                 agent: rv.agent)
       usage.write
+      @sessions['agy'].forget(result.session_id) if rv.agent == 'agy'
       true
     end
 
@@ -385,8 +393,9 @@ module ReviewRun
 
     def run_session(rv, phase, prompt, log, usage)
       agent = rv.agent
+      opts = agent == 'agy' ? { effort_set: rv.agents.effort_set?(agent) } : {}
       ret = @sessions[agent].run(prompt, model: rv.agents.model(agent, phase), effort: rv.agents.effort(agent, phase),
-                                         log: log)
+                                         log: log, **opts)
       usage&.set_version(agent, version(agent))
       ret
     rescue SystemCallError => e
@@ -625,10 +634,11 @@ module ReviewRun
       say API_KEY_WARNING unless ENV['ANTHROPIC_API_KEY'].to_s.empty?
     end
 
-    def warn_codex_key(rv)
-      return if (@forced || rv.agents.mode) == 'claude'
-
-      say CODEX_KEY_WARNING if %w[OPENAI_API_KEY CODEX_API_KEY].any? { |k| !ENV[k].to_s.empty? }
+    def warn_agent_keys(rv)
+      (@forced ? [@forced] : rv.agents.pool).each do |agent|
+        keys, msg = KEY_WARNINGS[agent]
+        say msg if keys&.any? { |k| !ENV[k].to_s.empty? }
+      end
     end
 
     def fail_review(project, topic, msg)

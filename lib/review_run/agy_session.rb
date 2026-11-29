@@ -34,6 +34,7 @@ module ReviewRun
       cmd += ['--effort', effort] if effort && (effort_set || !model.to_s.match?(EFFORT_SUFFIX))
       cmd += ['--log-file', log.sub(/\.jsonl\z/, '') + '.agy.log']
       FileUtils.mkdir_p(File.dirname(log))
+      before = quota(model)
       events = []
       status = nil
       fmt = AgyStream.new
@@ -57,7 +58,12 @@ module ReviewRun
         end
       end
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-      [to_result(events, model, ms), status, nil]
+      result = to_result(events, model, ms)
+      if result
+        result.quota_before = before
+        result.quota_after = quota(model)
+      end
+      [result, status, nil]
     end
 
     def version

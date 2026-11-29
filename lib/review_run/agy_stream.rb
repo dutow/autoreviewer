@@ -60,8 +60,12 @@ module ReviewRun
   class AgyResult
     LIMIT_RE = /RESOURCE_EXHAUSTED|exhausted your quota|quota (?:exceeded|exhausted)|\b429\b/i
 
+    FALLBACK_WAIT = 3600
+
     attr_reader :is_error, :subtype, :text, :cost_usd, :duration_ms,
                 :num_turns, :session_id, :models, :tokens, :thinking, :subagents
+    # AgySession#quota around the run
+    attr_accessor :quota_before, :quota_after
 
     def initialize(events, model:, duration_ms:)
       res = events.reverse_each.find { |e| e['event'] == 'result' }&.fetch('result', nil) || {}
@@ -87,9 +91,24 @@ module ReviewRun
       is_error && text.match?(LIMIT_RE)
     end
 
-    # no reset in the text; the runner asks agy for its quota
-    def limit_reset(_now)
-      nil
+    # latest reset of an exhausted window; none exhausted: now (rate or capacity, retry soon);
+    # quota unknown: an hour
+    def limit_reset(now)
+      return now + FALLBACK_WAIT unless quota_after
+
+      resets = quota_after['resets'] || {}
+      quota_after.filter_map { |k, v| resets[k] if v.is_a?(Numeric) && v <= 0 && resets[k] && resets[k] > now }.max || now
+    end
+
+    # usage.json fields
+    def extra
+      h = { 'thinking_tokens' => thinking }
+      q = { 'before' => quota_before, 'after' => quota_after }.compact
+      unless q.empty?
+        h['quota'] = { 'group' => (quota_after || quota_before)['group'] }
+                     .merge(q.transform_values { |x| x.slice('five_hour', 'weekly') })
+      end
+      h
     end
 
     private

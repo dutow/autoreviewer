@@ -154,7 +154,7 @@ module ReviewRun
         'status' => status,
         'tokens' => result&.tokens || TOKEN_KEYS.to_h { |k| [k, 0] },
         'models' => result&.models || {}
-      }
+      }.merge(result.respond_to?(:extra) ? result.extra : {})
     end
   end
 end

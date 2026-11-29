@@ -12,9 +12,10 @@ class RunnerTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
   FAKE = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-claude')
   FAKE_CODEX = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-codex')
+  FAKE_AGY = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-agy')
   CLI = File.join(ROOT, 'bin', 'review-run')
   ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE ANTHROPIC_API_KEY OPENAI_API_KEY CODEX_API_KEY
-                TMUX].freeze
+                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX].freeze
   API_WARNING = 'WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key'.freeze
   OUT_REL = 'p/findings/t1/v2'.freeze
 
@@ -96,7 +97,8 @@ class RunnerTest < Minitest::Test
   def runner(sleeper: ->(s) { @slept << s }, clock: -> { Time.now }, **opts)
     @out = StringIO.new
     ReviewRun::Runner.new(base_dir: @base, workspace_dir: @ws, state_dir: @state,
-                          claude_bin: FAKE, codex_bin: FAKE_CODEX, out: @out, sleeper: sleeper, clock: clock, **opts)
+                          claude_bin: FAKE, codex_bin: FAKE_CODEX, agy_bin: FAKE_AGY, out: @out, sleeper: sleeper,
+                          clock: clock, **opts)
   end
 
   def project_yaml(review)
@@ -582,7 +584,7 @@ class RunnerTest < Minitest::Test
 
   def cli(*args, env: {})
     env = { 'WORKSPACE_DIR' => @ws, 'STATE_DIR' => @state, 'CLAUDE_BIN' => FAKE, 'CODEX_BIN' => FAKE_CODEX,
-            'TMUX' => nil }.merge(env)
+            'AGY_BIN' => FAKE_AGY, 'TMUX' => nil }.merge(env)
     Open3.capture2e(env, CLI, *args, chdir: @root)
   end
 
@@ -1305,5 +1307,136 @@ class RunnerTest < Minitest::Test
     assert run_topic(agent: 'claude'), output
     assert_equal [%w[a claude], %w[b claude], %w[c claude]], phase_agents
     assert_includes runner.render(project: 'p', topic: 't1', phase: 'a'), "Do a for t1 into #{OUT_REL}\n"
+  end
+
+  # agy /usage answer: Gemini group only
+  def agy_usage(five_hour: 0.9, weekly: 0.95, five_reset: nil, weekly_reset: nil)
+    far = Time.utc(2030, 1, 1)
+    b = ->(win, frac, reset) { { 'window' => win, 'remaining_fraction' => frac, 'reset_time' => (reset || far).utc.iso8601 } }
+    data = { 'status' => 'SUCCESS', 'command' => { 'name' => 'usage', 'data' => { 'groups' => [
+      { 'name' => 'Gemini Models', 'buckets' => [b.('weekly', weekly, weekly_reset), b.('5h', five_hour, five_reset)] }
+    ] } } }
+    path = File.join(@root, 'agy-usage.json')
+    File.write(path, JSON.generate(data))
+    ENV['FAKE_AGY_USAGE'] = path
+  end
+
+  def cleaned
+    path = ENV['FAKE_AGY_CLEANED']
+    path && File.exist?(path) ? File.readlines(path, chomp: true) : []
+  end
+
+  def test_agy_mode_runs_every_phase_on_agy
+    project_yaml('agent' => 'agy')
+    agy_usage
+    assert run_topic, output
+    assert_equal %w[agy] * 3, agents_of(calls)
+    calls.each { |c| assert_equal %w[--model gemini-4-neon], c['argv'][c['argv'].index('--model'), 2] }
+    u = usage
+    assert_equal %w[agy] * 3, agents_of(u['phases'])
+    assert_equal %w[gemini-4-neon] * 3, u['phases'].map { |p| p['model'] }
+    assert_equal [nil] * 3, u['phases'].map { |p| p['cost_usd'] }
+    assert_equal '1.5.99', u['agy_version']
+    u['phases'].each do |p|
+      assert_equal 'Gemini Models', p.dig('quota', 'group')
+      assert_equal({ 'five_hour' => 0.9, 'weekly' => 0.95 }, p.dig('quota', 'before'))
+      assert_equal({ 'five_hour' => 0.9, 'weekly' => 0.95 }, p.dig('quota', 'after'))
+      assert_equal 5, p['thinking_tokens']
+    end
+    assert_includes output, 'agent agy (agy)'
+    assert_equal %w[agy] * 3, agents_of(usage_log)
+  end
+
+  def test_agy_quota_failure_does_not_fail_phase
+    project_yaml('agent' => 'agy')
+    assert run_topic, output
+    usage['phases'].each { |p| refute p.key?('quota'), p['phase'] }
+  end
+
+  def test_agy_conversation_deleted_after_success
+    project_yaml('agent' => 'agy')
+    ENV['FAKE_AGY_CLEANED'] = File.join(@root, 'cleaned')
+    assert run_topic, output
+    assert_equal usage['phases'].map { |p| p['session_id'] }, cleaned
+    reset_run
+    FileUtils.rm_f(ENV['FAKE_AGY_CLEANED'])
+    plan(default_plan.merge('b' => { 'fail_text' => 'boom' }))
+    refute run_topic
+    assert_equal ['fake-a-0'], cleaned
+  end
+
+  def test_agy_limit_reset_from_quota
+    project_yaml('agent' => 'agy')
+    agy_usage(five_hour: 0.0, five_reset: NOW + 3600)
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1 }))
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [3600 + ReviewRun::Runner::LIMIT_GRACE], @slept
+    assert_equal [%w[a agy limit], %w[a agy ok], %w[b agy ok], %w[c agy ok]],
+                 usage['phases'].map { |p| p.values_at('phase', 'agent', 'status') }
+    refute File.exist?(File.join(@state, 'paused-agy'))
+  end
+
+  def test_agy_limit_without_exhausted_bucket_waits_min
+    project_yaml('agent' => 'agy')
+    agy_usage(five_hour: 0.5)
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1 }))
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [ReviewRun::Runner::LIMIT_MIN_WAIT], @slept
+  end
+
+  def test_agy_limit_without_quota_waits_fallback
+    project_yaml('agent' => 'agy')
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1 }))
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [ReviewRun::Runner::LIMIT_FALLBACK_WAIT + ReviewRun::Runner::LIMIT_GRACE], @slept
+  end
+
+  def test_alternate_three_rotates_from_previous
+    project_yaml('agent' => 'alternate')
+    { 'codex' => 'agy', 'agy' => 'claude', 'claude' => 'codex' }.each do |prev, want|
+      reset_run
+      prev_usage(prev)
+      assert run_topic, output
+      assert_equal [want] * 3, agents_of(calls), "previous #{prev}"
+    end
+    assert_equal %w[claude codex agy], usage['agents']
+  end
+
+  def test_alternate_pool_subset
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude agy])
+    prev_usage('claude')
+    assert run_topic, output
+    assert_equal %w[agy] * 3, agents_of(calls)
+    reset_run
+    prev_usage('agy')
+    assert run_topic, output
+    assert_equal %w[claude] * 3, agents_of(calls)
+  end
+
+  def test_alternate_limit_moves_to_next_unpaused
+    project_yaml('agent' => 'alternate')
+    prev_usage('agy')
+    ReviewRun::Pause.for(@state, 'codex').set(NOW + 7200, by: 'other')
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1, 'limit_agent' => 'claude' }))
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal %w[claude agy agy agy], agents_of(calls)
+    assert_includes output, 'usage limit on claude, switching to agy'
+    assert_empty @slept
+  end
+
+  def test_warns_on_gemini_key
+    ENV['GEMINI_API_KEY'] = 'x'
+    assert run_topic, output
+    refute_includes output, 'GEMINI_API_KEY'
+    reset_run
+    project_yaml('agent' => 'agy')
+    assert run_topic, output
+    assert_includes output, 'WARNING: GEMINI_API_KEY is set; agy may bill the API key'
+  end
+
+  def test_cli_agent_flag_agy
+    out, st = cli('--agent', 'agy', 'p', 't1')
+    assert st.success?, out
+    assert_equal %w[agy] * 3, agents_of(calls)
   end
 end
