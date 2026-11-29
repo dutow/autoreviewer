@@ -70,7 +70,7 @@ class ReviewQueuePauseTest < Minitest::Test
   end
 
   def test_alternate_held_only_when_both_paused
-    project('p', "  agent: alternate\n")
+    project('p', "  agent: alternate\n  agents: [claude, codex]\n")
     @claude.set(@short, by: 'x')
     refute held('p t1').first
     @codex.set(@long, by: 'x')

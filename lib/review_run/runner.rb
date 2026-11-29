@@ -168,7 +168,7 @@ module ReviewRun
 
       now = @clock.call
       prev = rv.prev_dir && (Usage.review_agent(File.join(@workspace_dir, rv.prev_dir, 'usage.json')) || 'claude')
-      Agents.pick_alternate(topic: rv.topic, current: usage.last_agent, previous: prev,
+      Agents.pick_alternate(topic: rv.topic, current: usage.last_agent, previous: prev, pool: rv.agents.pool,
                             paused: ->(a) { @pauses[a].active?(now) })
     end
 
@@ -327,24 +327,29 @@ module ReviewRun
     end
 
     def switch_agent(rv)
-      other = Agents.other(rv.agent)
-      return false unless switchable?(rv) && !@pauses[other].active?(@clock.call)
+      return false unless switchable?(rv)
 
-      say "usage limit on #{rv.agent}, switching to #{other}"
-      rv.agent = other
+      now = @clock.call
+      nxt = (Agents.rotate(rv.agents.pool, rv.agent) - [rv.agent]).find { |a| !@pauses[a].active?(now) }
+      return false unless nxt
+
+      say "usage limit on #{rv.agent}, switching to #{nxt}"
+      rv.agent = nxt
       true
     end
 
-    # alternate with both paused: wait for the earlier reset and go on with that agent
+    # alternate with all paused: wait for the earliest reset and go on with that agent
     def wait_for_reset(rv, phase, until_t, hits)
       say "#{rv.agent} usage limit in phase #{phase.name}, paused until #{fmt_time(until_t)} " \
           "(retry #{hits}/#{LIMIT_RETRIES})"
-      other = Agents.other(rv.agent)
-      other_t = switchable?(rv) && @pauses[other].until_time
-      if other_t && other_t < until_t
-        say "#{other} paused until #{fmt_time(other_t)}, waiting for #{other}"
-        rv.agent = other
-        until_t = other_t
+      if switchable?(rv)
+        other, other_t = (rv.agents.pool - [rv.agent]).filter_map { |a| (t = @pauses[a].until_time) && [a, t] }
+                                                      .min_by(&:last)
+        if other_t && other_t < until_t
+          say "#{other} paused until #{fmt_time(other_t)}, waiting for #{other}"
+          rv.agent = other
+          until_t = other_t
+        end
       end
       @sleeper.call([(until_t - @clock.call).ceil, 0].max)
     end

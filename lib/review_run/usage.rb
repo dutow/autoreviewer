@@ -16,11 +16,11 @@ module ReviewRun
       File.open(log_path, 'a') { |f| f.puts(JSON.generate(entry)) }
     end
 
-    # no result: claude 0.0 as before, codex unknown
+    # no result: claude 0.0 as before, other agents unknown
     def self.cost(result, agent)
       return result.cost_usd if result
 
-      agent == 'codex' ? nil : 0.0
+      agent == 'claude' ? 0.0 : nil
     end
 
     def self.review_agent(path)
@@ -31,12 +31,12 @@ module ReviewRun
       nil
     end
 
-    def initialize(path:, route:, claude_version:, out: $stdout, agent_mode: nil)
+    def initialize(path:, route:, claude_version:, out: $stdout, agent_mode: nil, agents: nil)
       @path = path
       @route = route
-      @claude_version = claude_version
+      @versions = { 'claude' => claude_version }
       @agent_mode = agent_mode
-      @codex_version = nil
+      @agents = agents
       @degraded = false
       @discovery_base = nil
       @discovery_dirty = nil
@@ -61,7 +61,7 @@ module ReviewRun
     end
 
     def set_version(agent, version)
-      agent == 'codex' ? @codex_version = version : @claude_version = version
+      @versions[agent] = version
     end
 
     def degraded!
@@ -94,10 +94,11 @@ module ReviewRun
       h = {
         'schema' => 1,
         'route' => @route,
-        'claude_version' => @claude_version
+        'claude_version' => @versions['claude']
       }
-      h['codex_version'] = @codex_version if @codex_version
+      @versions.each { |a, v| h["#{a}_version"] = v if a != 'claude' && v }
       h['agent_mode'] = @agent_mode if @agent_mode
+      h['agents'] = @agents if @agents
       h['degraded'] = true if @degraded
       h['discovery_base'] = @discovery_base if @discovery_base
       h['discovery_dirty'] = @discovery_dirty if @discovery_base && @discovery_dirty&.any?
@@ -121,7 +122,11 @@ module ReviewRun
       raise TypeError, 'phases is not a list of objects' unless phases.is_a?(Array) && phases.all?(Hash)
 
       @agent_mode ||= data['agent_mode']
-      @codex_version = data['codex_version']
+      @agents ||= data['agents'].grep(String) if data['agents'].is_a?(Array)
+      data.each do |k, v|
+        a = k.delete_suffix('_version')
+        @versions[a] ||= v if a != k && a != 'claude' && v.is_a?(String)
+      end
       @degraded = data['degraded'] == true
       @discovery_base = data['discovery_base'] if data['discovery_base'].is_a?(String)
       @discovery_dirty = data['discovery_dirty'].grep(String) if @discovery_base && data['discovery_dirty'].is_a?(Array)

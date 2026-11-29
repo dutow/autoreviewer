@@ -686,7 +686,7 @@ class RunnerTest < Minitest::Test
   end
 
   def test_alternate_flips_from_previous
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     { 'claude' => 'codex', 'codex' => 'claude', nil => 'codex' }.each do |prev, want|
       reset_run
       prev_usage(prev)
@@ -696,14 +696,14 @@ class RunnerTest < Minitest::Test
   end
 
   def test_alternate_parity_without_previous
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     assert run_topic, output
     assert_equal %w[codex] * 3, agents_of(calls)
     assert_includes output, 'agent codex (alternate)'
   end
 
   def test_alternate_resume_keeps_agent
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     prev_usage('codex')
     FileUtils.mkdir_p(outdir)
     File.write(outdir('usage.json'), JSON.generate('phases' => [
@@ -716,7 +716,7 @@ class RunnerTest < Minitest::Test
   end
 
   def test_alternate_switches_on_limit
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1 }))
     assert run_topic(clock: -> { NOW }), output
     assert_equal %w[codex claude claude claude], agents_of(calls)
@@ -733,7 +733,7 @@ class RunnerTest < Minitest::Test
   end
 
   def test_alternate_both_paused_waits_earlier
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     ReviewRun::Pause.for(@state, 'claude').set(NOW + 7200, by: 'other')
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1,
                                       'limit_text' => "You've hit your usage limit." }))
@@ -747,7 +747,7 @@ class RunnerTest < Minitest::Test
   end
 
   def test_alternate_both_paused_other_earlier_runs_on_it
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     ReviewRun::Pause.for(@state, 'claude').set(NOW + 1800, by: 'other')
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1,
                                       'limit_text' => "You've hit your usage limit." }))
@@ -771,7 +771,7 @@ class RunnerTest < Minitest::Test
     assert_includes output, 'agent codex (claude, forced)'
 
     reset_run
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     prev_usage('codex')
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'limit_times' => 1 }))
     assert run_topic(agent: 'codex', clock: -> { NOW }), output
@@ -851,7 +851,7 @@ class RunnerTest < Minitest::Test
     assert run_topic, output
     refute_includes output, 'OPENAI_API_KEY'
     reset_run
-    project_yaml('agent' => 'alternate')
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
     assert run_topic, output
     assert_includes output, 'WARNING: OPENAI_API_KEY/CODEX_API_KEY is set; codex exec may bill the API key'
   end

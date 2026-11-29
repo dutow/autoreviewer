@@ -72,10 +72,10 @@ class ReviewQueue
   # true when no agent can serve the line now; prints once per distinct (line, until)
   def held?(line, now = Time.now)
     states = pause_states(now)
-    mode = line_mode(line)
-    if mode && ReviewRun::Agents.held?(mode, states)
-      agent, t = @pauses.select { |a, _| states[a] != :none && (mode == a || !@pauses.key?(mode)) }.map { |a, p| [a, p.until_time] }
-                        .select { |_, u| u }.min_by { |_, u| u }
+    agents = line_agents(line)
+    if agents && ReviewRun::Agents.held?(agents.mode, agents.pool, states)
+      agent, t = agents.pool.select { |a| states[a] != :none }.map { |a| [a, @pauses[a].until_time] }
+                       .select { |_, u| u }.min_by { |_, u| u }
       if agent
         key = [line, t]
         puts "[#{timestamp}] holding #{line}: #{agent} paused until #{t.strftime('%Y-%m-%d %H:%M:%S')} (usage limit)" unless key == @held_key
@@ -112,14 +112,14 @@ class ReviewQueue
     end
   end
 
-  def line_mode(line)
+  def line_agents(line)
     project, kind, = parse_entry(line)
     return nil if kind == :invalid
-    return 'claude' if kind == :commits
+    return ReviewRun::Agents::Config.from_project({}, route: nil) if kind == :commits
 
     config, = load_project(project)
     review = (config || {})['review'] || {}
-    ReviewRun::Agents::Config.from_project(config, route: (review['route'] || 'full').to_s).mode
+    ReviewRun::Agents::Config.from_project(config, route: (review['route'] || 'full').to_s)
   rescue StandardError
     nil
   end
