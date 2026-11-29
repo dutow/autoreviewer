@@ -221,6 +221,24 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select "table.reviews tbody tr", count: 2
   end
 
+  test "usage block shows pool, agy quota and skipped passes" do
+    File.write(File.join(@reviews_dir, "alpha/findings/t1/v2/usage.json"), JSON.generate(
+      "route" => "single", "agent_mode" => "all", "agents" => %w[claude codex agy], "degraded" => true,
+      "phases" => [
+        { "phase" => "discovery-codex", "agent" => "codex", "model" => "gpt-6.2-astra", "status" => "ok" },
+        { "phase" => "discovery-agy", "agent" => "agy", "model" => "gemini-4-neon", "status" => "ok",
+          "quota" => { "group" => "Gemini Models", "before" => { "five_hour" => 1.0, "weekly" => 0.995 },
+                       "after" => { "five_hour" => 0.93, "weekly" => 0.9912 } } },
+        { "phase" => "discovery-agy", "agent" => "agy", "status" => "skipped" },
+        { "phase" => "review", "agent" => "claude", "model" => "opus", "cost_usd" => 1.0, "status" => "ok" }
+      ]
+    ))
+    get "/p/alpha/t/t1/v/2/f/00-overview.md"
+    assert_select ".side details.usage", text: /agents all \(claude, codex, agy\)/
+    assert_select ".side details.usage li.phase", text: /discovery-agy agy gemini-4-neon - ok 5h 100->93%/
+    assert_select ".side details.usage li", text: "degraded: discovery-agy skipped"
+  end
+
   test "findings json hidden from files" do
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.files a", { text: /findings\.json/, count: 0 }
@@ -242,7 +260,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage", text: /\$1\.23/
     assert_select ".side details.usage", text: /review opus \$1\.00 ok/
     assert_select ".side details.usage", text: /validate codex - \$0\.23 failed/
-    assert_select ".side details.usage", text: /degraded: one agent/
+    assert_select ".side details.usage li", text: "degraded"
     assert_select ".side details.usage", text: /agents both/
     assert_select ".side details.files li.dir", text: /codex\//
     assert_select ".side details.files a", text: /02-code-review\.md/, minimum: 2

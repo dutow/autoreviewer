@@ -31,15 +31,20 @@
           - if usage["route"]
             li = "route #{usage["route"]}"
           - if usage["agent_mode"]
-            li = "agents #{usage["agent_mode"]}"
+            - pool = Array(usage["agents"]).grep(String)
+            li = "agents #{usage["agent_mode"]}#{pool.any? ? " (#{pool.join(", ")})" : ""}"
           - if usage["degraded"]
-            li = "degraded: one agent"
+            - skipped = Array(usage["phases"]).grep(Hash).select { |ph| ph["status"] == "skipped" }.map { |ph| ph["phase"] }.uniq
+            li = skipped.any? ? "degraded: #{skipped.join(", ")} skipped" : "degraded"
           - if total["cost_usd"].is_a?(Numeric)
             li = "total #{format("$%.2f", total["cost_usd"])}"
           - if total["tokens"].is_a?(Hash)
             li = "#{number_with_delimiter(total["tokens"].values.grep(Integer).sum)} tokens"
           - Array(usage["phases"]).grep(Hash).each do |ph|
-            li.phase = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"} #{ph["cost_usd"].is_a?(Numeric) ? format("$%.2f", ph["cost_usd"]) : "-"} #{ph["status"]}"
+            - q = ph["quota"].is_a?(Hash) ? ph["quota"] : {}
+            - q5 = [q.dig("before", "five_hour"), q.dig("after", "five_hour")]
+            - quota = q5.all?(Numeric) ? " 5h #{q5.map { |x| format("%g", (x * 100).round(1)) }.join("->")}%" : ""
+            li.phase = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"} #{ph["cost_usd"].is_a?(Numeric) ? format("$%.2f", ph["cost_usd"]) : "-"} #{ph["status"]}#{quota}"
     details.versions[open data-key="versions"]
       summary Versions
       ul
