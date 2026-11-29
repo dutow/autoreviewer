@@ -433,6 +433,52 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def credited(fm, dir, md, usage = usage_of(%w[discovery codex], %w[review claude]))
+    v = version_dir(dir, validated: md, usage: usage)
+    fm.write_credits(v)
+    credits_json(v)['findings']
+  end
+
+  def test_credits_numbered_headings
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding 1: a\n**Severity:** BUG\n\n### Finding C1: b\n**Severity:** BUG\n\n" \
+           "### Finding 2. c\n**Severity:** BUG\n\n### 3. d\n**Severity:** BUG\n"
+      assert_equal %w[a b c d], credited(fm, dir, md).map { |f| f['title'] }
+    end
+  end
+
+  def test_credits_other_heading_closes_finding
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding: a\n**Severity:** BUG\n\n### Notes\n**Found by:** codex\n" \
+           "**Also found by:** second reviewer\n"
+      assert_equal [%w[claude]], credited(fm, dir, md).map { |f| f['found_by'] }
+    end
+  end
+
+  def test_credits_withdrawn_none_section_bullets_ignored
+    with_workspace do |fm, dir|
+      md = "## Withdrawn Findings\n\nNone.\n\nCandidates not filed:\n- candidate x\n- Dropped\n"
+      assert_equal [], credited(fm, dir, md)
+    end
+  end
+
+  def test_credits_withdrawn_block_bullets_not_findings
+    with_workspace do |fm, dir|
+      md = "## Withdrawn Findings\n\n### Finding: w\n**Severity:** BUG\n- evidence 1\n- evidence 2\n**Found by:** codex\n"
+      f = credited(fm, dir, md)
+      assert_equal [['w', %w[codex]]], f.map { |x| [x['title'], x['found_by']] }
+    end
+  end
+
+  def test_credits_us_means_review_agent
+    with_workspace do |fm, dir|
+      md = "## Confirmed Findings\n\n### Finding: a\n**Severity:** BUG\n" \
+           "**Found by:** us and, independently, the second reviewer\n\n### Finding: b\n**Severity:** BUG\n" \
+           "**Found by:** our own review\n"
+      assert_equal [%w[claude codex], %w[claude]], credited(fm, dir, md).map { |f| f['found_by'] }
+    end
+  end
+
   def test_credits_garbage_validated
     with_workspace do |fm, dir|
       v = version_dir(dir, validated: "random\n### Finding: outside any section\n\x00junk",

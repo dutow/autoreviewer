@@ -145,25 +145,37 @@ class FindingsMetadata
     [review, AGENTS & disc.map(&agent), participants]
   end
 
+  FINDING_HEADING_RE = /\A###\s+(?:Finding\b[^:.]{0,8}[:.]|\d+\.)\s*(.+)/
+  NONE_RE = /\A(?:none|no findings|n\/a)\b/i
+
+  # withdrawn findings: ### blocks, or a bullet list when the section has no blocks and does not open with "None"
   def credits_from_validated(text, review_agent:, discovery_agents:)
     findings = []
     section = nil
     cur = nil
+    blocks = none = started = false
     text.each_line do |line|
       line = line.chomp
       if line.start_with?('## ')
         section = SECTIONS.find { |re, _| line.match?(re) }&.last
         cur = nil
+        blocks = none = started = false
       elsif section.nil?
         next
-      elsif (m = line.match(/\A###\s+Finding:\s*(.+)/))
-        cur = new_finding(m[1], section)
-        findings << cur
-      elsif section == 'withdrawn' && (m = line.match(/\A[-*]\s+(.+)/))
-        cur = nil
-        findings << withdrawn_item(m[1]) unless m[1].match?(/\A(?:none|n\/a)\b/i)
+      elsif line.start_with?('#')
+        m = line.match(FINDING_HEADING_RE)
+        cur = m && new_finding(m[1], section)
+        findings << cur if cur
+        blocks ||= !cur.nil?
+        started = true
+      elsif section == 'withdrawn' && !blocks && (m = line.match(/\A[-*]\s+(.+)/))
+        started = true
+        findings << withdrawn_item(m[1]) unless none || m[1].match?(NONE_RE)
       elsif cur
         finding_field(cur, line)
+      elsif !started && !line.strip.empty?
+        started = true
+        none = line.strip.sub(/\A[*_]+/, '').match?(NONE_RE)
       end
     end
     findings.map { |f| finish_finding(f, review_agent, discovery_agents) }
@@ -200,19 +212,21 @@ class FindingsMetadata
   end
 
   def finish_finding(f, review_agent, discovery_agents)
-    named = agent_names(f[:found], discovery_agents) if f[:found]
+    named = agent_names(f[:found], discovery_agents, review_agent) if f[:found]
     named = [review_agent] + discovery_agents if f[:found]&.match?(/\Aboth\b/i)
-    named = [review_agent] + agent_names(f[:also], discovery_agents) if (named.nil? || named.empty?) && f[:also]
+    named = [review_agent] + agent_names(f[:also], discovery_agents, review_agent) if (named.nil? || named.empty?) && f[:also]
     named = [review_agent] if named.nil? || named.empty?
     f.reject { |k, _| k.is_a?(Symbol) }.merge('found_by' => AGENTS & named)
   end
 
   # agent names in free text; "second reviewer" and the like mean the one discovery agent
-  def agent_names(text, discovery_agents)
+  def agent_names(text, discovery_agents, review_agent)
     text.to_s.split(/[,;\/]|\band\b/).flat_map do |part|
       names = part.downcase.scan(/\b(claude|codex|agy)\b/).flatten
       if names.empty? && part.match?(/second reviewer|other reviewer|discovery/i) && discovery_agents.size == 1
         names = discovery_agents
+      elsif names.empty? && part.match?(/\b(?:us|we|our|own|primary)\b/i)
+        names = [review_agent]
       end
       names
     end.uniq

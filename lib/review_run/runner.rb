@@ -627,20 +627,22 @@ module ReviewRun
 
     def finish(rv, usage)
       run_findings_metadata(rv)
-      return fail_review(rv.project, rv.topic, 'could not commit usage.json') unless save_usage(rv, usage)
+      return fail_review(rv.project, rv.topic, 'could not commit usage.json') unless save_usage(rv, usage, done: true)
 
       say "=== review #{rv.project}/#{rv.topic} done"
       true
     end
 
     # usage.json only when this run recorded a phase: a re-run of a finished review leaves none behind
-    def save_usage(rv, usage)
+    # done: the review finished; findings.json (rewritten by findings-metadata) is committed only then
+    def save_usage(rv, usage, done: false)
       meta = File.join(rv.outdir, 'metadata.json')
-      findings = File.join(rv.outdir, 'findings.json')
-      return commit([meta, findings], "review(#{rv.topic}): update metadata") unless usage.changed?
+      paths = [meta]
+      paths << File.join(rv.outdir, 'findings.json') if done
+      return commit(paths, "review(#{rv.topic}): update metadata") unless usage.changed?
 
       usage.write
-      commit([File.join(rv.outdir, 'usage.json'), meta, findings], "review(#{rv.topic}): add usage")
+      commit([File.join(rv.outdir, 'usage.json')] + paths, "review(#{rv.topic}): add usage")
     end
 
     def run_findings_metadata(rv)

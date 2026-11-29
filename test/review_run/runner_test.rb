@@ -1526,6 +1526,12 @@ class RunnerTest < Minitest::Test
     assert_includes git('show', '--name-only', '--format=%s', 'HEAD'), "#{OUT_REL}/findings.json"
   end
 
+  def test_failed_phase_leaves_findings_json_uncommitted
+    plan(default_plan.merge('b' => { 'files' => { outdir('findings.json') => "{}\n" }, 'exit' => 1 }))
+    refute run_topic
+    refute_equal '', dirty(File.join(OUT_REL, 'findings.json'))
+  end
+
   # agy /usage answer: Gemini group only
   def agy_usage(five_hour: 0.9, weekly: 0.95, five_reset: nil, weekly_reset: nil)
     far = Time.utc(2030, 1, 1)
