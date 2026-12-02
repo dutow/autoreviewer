@@ -92,6 +92,8 @@ class FindingsMetadata
   def backfill_counts
     count = 0
     Dir.glob(File.join(@base_dir, '*', 'findings', '*', 'v*', '03-review-validated.md')).sort.each do |md|
+      next if findings_format?(File.dirname(md))
+
       out = File.join(File.dirname(md), 'findings.json')
       next if File.exist?(out)
 
@@ -119,6 +121,8 @@ class FindingsMetadata
   # findings and per-agent credits from 03-review-validated.md, merged into findings.json;
   # false when the version has no validated findings
   def write_credits(vdir)
+    return false if findings_format?(vdir)
+
     md = File.join(vdir, '03-review-validated.md')
     return false unless File.file?(md)
 
@@ -182,6 +186,8 @@ class FindingsMetadata
   end
 
   private
+
+  def findings_format?(vdir) = File.directory?(File.join(vdir, 'findings'))
 
   def new_finding(heading, section)
     m = heading.match(FOUND_BY_RE)
@@ -271,7 +277,7 @@ class FindingsMetadata
 
   private
 
-  KEY_ORDER = %w[project topic version title source_url hackorum_url reviewed_at].freeze
+  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at].freeze
 
   def canonical(data)
     ordered = KEY_ORDER.each_with_object({}) { |k, h| h[k] = data[k] unless data[k].nil? }
@@ -316,6 +322,8 @@ class FindingsMetadata
       'title' => sources['title'] || title_for(vdir) || existing['title'],
       'source_url' => sources['source_url'] || existing['source_url'],
       'hackorum_url' => sources['hackorum_url'] || existing['hackorum_url'],
+      'head_commit' => sources['head_commit'] || existing['head_commit'],
+      'base_commit' => sources['base_commit'] || existing['base_commit'],
       'reviewed_at' => existing['reviewed_at'] || sources['reviewed_at'] || now_iso
     }.compact
     File.write(out, JSON.pretty_generate(data) + "\n")
@@ -331,7 +339,9 @@ class FindingsMetadata
       'version' => norm['version'],
       'title' => norm['title'],
       'source_url' => norm['source_url'] || hack['upstream_url'] || pr_url(config, topic),
-      'hackorum_url' => norm['hackorum_url'] || hack['hackorum_url']
+      'hackorum_url' => norm['hackorum_url'] || hack['hackorum_url'],
+      'head_commit' => norm['head_commit'],
+      'base_commit' => norm['base_commit']
     }
   end
 

@@ -44,6 +44,49 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def test_writes_head_and_base_commit
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      write_json(File.join(pdir, 'review', 't1', 'metadata.json'),
+                 'version' => 1, 'head_commit' => 'aaa', 'base_commit' => 'bbb')
+      FileUtils.mkdir_p(File.join(pdir, 'findings', 't1', 'v1'))
+
+      data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't1')))
+      assert_equal 'aaa', data['head_commit']
+      assert_equal 'bbb', data['base_commit']
+    end
+  end
+
+  def test_keeps_commits_when_source_lacks_them
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      write_json(File.join(pdir, 'review', 't1', 'metadata.json'), 'version' => 1)
+      vdir = File.join(pdir, 'findings', 't1', 'v1')
+      write_json(File.join(vdir, 'metadata.json'), 'head_commit' => 'aaa', 'base_commit' => 'bbb')
+
+      data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't1')))
+      assert_equal 'aaa', data['head_commit']
+      assert_equal 'bbb', data['base_commit']
+    end
+  end
+
+  def test_no_credits_for_findings_format
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      write_json(File.join(pdir, 'review', 't1', 'metadata.json'), 'version' => 1)
+      vdir = File.join(pdir, 'findings', 't1', 'v1')
+      FileUtils.mkdir_p(File.join(vdir, 'findings'))
+      File.write(File.join(vdir, '03-review-validated.md'),
+                 "## Confirmed\n\n### Finding 1: x\n**Severity:** BUG\n")
+      write_json(File.join(vdir, 'findings.json'), 'keep' => 1)
+
+      fm.write_topic(File.join(pdir, 'project.yaml'), 't1')
+      assert_equal({ 'keep' => 1 }, JSON.parse(File.read(File.join(vdir, 'findings.json'))))
+      assert_equal 0, fm.backfill_credits
+      assert_equal 0, fm.backfill_counts
+    end
+  end
+
   def test_hackorum_fallback_fills_urls
     with_workspace do |fm, dir|
       pdir = write_project(dir, 'postgres', "name: postgres\n")
