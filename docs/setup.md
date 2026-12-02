@@ -227,8 +227,9 @@ Before starting a topic the queue holds it only when no agent can serve it, by t
 | `all` / `both` | an agent of `agents` short-paused, or all of them long-paused |
 
 Commit batches run once on one agent: `all` / `both` count as `alternate` over `agents`.
-The queue stays in order, so a held topic blocks the ones behind it.
-It prints `holding <entry>: <agent> paused until ... (usage limit)` once per pause and polls every 30 seconds.
+A held entry keeps its place: the queue starts the first entry behind it that can run, and goes back to the held one once its pause ends.
+It prints `holding <entry>: <agent> paused until ... (usage limit)` once per entry and pause, and polls every 30 seconds while something is held.
+`state/queue.processed` tracks this: first line is the count of leading entries done, then `done <i> ...` for entries finished out of order, and `current <i>` (or `-`) for the one under review.
 If the project config is invalid the queue does not hold the topic; the runner reports the error.
 To lift a pause by hand, delete `state/paused`, `state/paused-codex` or `state/paused-agy`.
 

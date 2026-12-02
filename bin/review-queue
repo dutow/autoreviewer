@@ -9,6 +9,7 @@ require 'yaml'
 require_relative '../lib/review_run/findings_dir'
 require_relative '../lib/review_run/pause'
 require_relative '../lib/review_run/agents'
+require_relative '../lib/review_run/queue_state'
 
 $stdout.sync = true
 
@@ -28,7 +29,7 @@ class ReviewQueue
     @dry_run = !ENV['REVIEW_QUEUE_DRYRUN'].to_s.empty?
     @running = true
     @pauses = ReviewRun::Agents::NAMES.to_h { |a| [a, ReviewRun::Pause.for(@state_dir, a)] }
-    @held_key = nil
+    @held_keys = {}
     @launches = 0
   end
 
@@ -48,23 +49,32 @@ class ReviewQueue
     prune_old
 
     while @running
-      topic_id = next_topic
-      if topic_id && held?(topic_id)
-        sleep PAUSE_POLL_SECONDS
-        next
-      end
-
-      if topic_id
+      idx, line, held_any = next_topic
+      if idx
+        queue_state.start(idx) unless @dry_run
         begin
-          process_topic(topic_id)
+          process_topic(line)
         rescue StandardError => e
           puts "[#{timestamp}] WARNING: topic failed: #{e.message}"
         end
-        mark_processed unless @dry_run
+        queue_state.finish(idx) unless @dry_run
       else
-        sleep 3
+        sleep(held_any ? PAUSE_POLL_SECONDS : 3)
       end
     end
+  end
+
+  # first pending line no pause holds: [idx, line, held_any]; held lines keep their place
+  def next_topic(now = Time.now)
+    pending = queue_state.pending
+    @held_keys.select! { |l, _| pending.any? { |_, pl| pl == l } }
+    held_any = false
+    pending.each do |idx, line|
+      return [idx, line, held_any] unless held?(line, now)
+
+      held_any = true
+    end
+    [nil, nil, held_any]
   end
 
   def pause_states(now = Time.now)
@@ -79,13 +89,12 @@ class ReviewQueue
       agent, t = agents.pool.select { |a| states[a] != :none }.map { |a| [a, @pauses[a].until_time] }
                        .select { |_, u| u }.min_by { |_, u| u }
       if agent
-        key = [line, t]
-        puts "[#{timestamp}] holding #{line}: #{agent} paused until #{t.strftime('%Y-%m-%d %H:%M:%S')} (usage limit)" unless key == @held_key
-        @held_key = key
+        puts "[#{timestamp}] holding #{line}: #{agent} paused until #{t.strftime('%Y-%m-%d %H:%M:%S')} (usage limit)" unless @held_keys[line] == t
+        @held_keys[line] = t
         return true
       end
     end
-    @held_key = nil
+    @held_keys.delete(line)
     false
   end
 
@@ -226,26 +235,8 @@ class ReviewQueue
     puts "[#{timestamp}] WARNING: could not run review-prune: #{e.message}"
   end
 
-  def next_topic
-    return nil unless File.exist?(@queue_file)
-
-    lines = File.readlines(@queue_file, chomp: true).reject(&:empty?)
-    offset = read_offset
-
-    return nil if offset >= lines.size
-
-    lines[offset]
-  end
-
-  def mark_processed
-    offset = read_offset + 1
-    File.write(@processed_file, offset.to_s)
-  end
-
-  def read_offset
-    return 0 unless File.exist?(@processed_file)
-
-    File.read(@processed_file).strip.to_i
+  def queue_state
+    ReviewRun::QueueState.new(@queue_file, @processed_file)
   end
 
   def timestamp

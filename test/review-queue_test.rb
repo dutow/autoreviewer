@@ -185,6 +185,53 @@ class ReviewQueuePauseTest < Minitest::Test
     @codex.set(@short, by: 'x')
     refute held('p t1').first
   end
+
+  def write_queue(*lines, processed: nil)
+    FileUtils.mkdir_p(@state)
+    File.write(File.join(@state, 'queue'), lines.map { |l| "#{l}\n" }.join)
+    File.write(File.join(@state, 'queue.processed'), processed) if processed
+  end
+
+  def next_topic(at = @now)
+    res = nil
+    out, = capture_io { res = @queue.next_topic(at) }
+    [res, out]
+  end
+
+  def test_next_topic_skips_held_project
+    project('c', "  command: rev\n")
+    project('alt', "  agent: alternate\n")
+    write_queue('c t1', 'alt t2', 'alt t3')
+    @claude.set(@short, by: 'x')
+    res, out = next_topic
+    assert_equal [1, 'alt t2', true], res
+    assert_match hold_line('c t1', 'claude', @short), out
+  end
+
+  def test_next_topic_held_head_first_once_unpaused
+    project('c', "  command: rev\n")
+    project('alt', "  agent: alternate\n")
+    write_queue('c t1', 'alt t2', 'alt t3', processed: "0\ndone 1\ncurrent -\n")
+    @claude.set(@short, by: 'x')
+    assert_equal [2, 'alt t3', true], next_topic.first
+    assert_equal [0, 'c t1', false], next_topic(@short).first
+  end
+
+  def test_next_topic_all_held_prints_each_once
+    project('c', "  command: rev\n")
+    write_queue('c t1', 'c t2')
+    @claude.set(@short, by: 'x')
+    res, out = next_topic
+    assert_equal [nil, nil, true], res
+    assert_match(/holding c t1: claude.*\n.*holding c t2: claude/, out)
+    res, out = next_topic(@now + 30)
+    assert_equal [nil, nil, true], res
+    assert_empty out
+  end
+
+  def test_next_topic_empty
+    assert_equal [nil, nil, false], next_topic.first
+  end
 end
 
 class ReviewQueuePreflightTest < Minitest::Test
