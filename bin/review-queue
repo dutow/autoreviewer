@@ -16,6 +16,7 @@ class ReviewQueue
   GRACE_SECONDS = 120
   PAUSE_POLL_SECONDS = 30
   AGY_CHECK_TIMEOUT = 60
+  DEFAULT_MAX_CHANGED_LINES = 5000
 
   def initialize
     @base_dir = File.expand_path('..', __dir__)
@@ -281,6 +282,8 @@ class ReviewQueue
       return
     end
 
+    return if too_big?(line, project, topic, config, project_dir)
+
     prune_old
     configs.each do |cfg|
       puts "[#{timestamp}] Building #{topic} with #{cfg}..."
@@ -335,6 +338,68 @@ class ReviewQueue
     )
 
     puts "[#{timestamp}] Failure notification created in tmux window '#{window_name}'"
+  end
+
+  def too_big?(line, project, topic, config, project_dir)
+    return false if forced?(line)
+
+    limit = size_limit(config)
+    return false if limit.zero?
+
+    n = changed_lines(File.join(project_dir, 'review', topic), config['base_branch'])
+    if n.nil?
+      puts "[#{timestamp}] WARNING: could not size #{topic}, not skipping"
+      return false
+    end
+    return false if n <= limit
+
+    puts "[#{timestamp}] skipped #{project} #{topic}: #{n} changed lines > limit #{limit}"
+    notify_failure(topic, "skipped: #{n} changed lines > limit #{limit}")
+    true
+  end
+
+  def size_limit(config)
+    v = (config || {}).dig('review', 'max_changed_lines')
+    return DEFAULT_MAX_CHANGED_LINES if v.nil?
+
+    n = v.is_a?(String) ? Integer(v, 10) : Integer(v)
+    raise ArgumentError if n.negative?
+
+    n
+  rescue ArgumentError, TypeError
+    puts "[#{timestamp}] WARNING: bad review.max_changed_lines #{v.inspect}, using #{DEFAULT_MAX_CHANGED_LINES}"
+    DEFAULT_MAX_CHANGED_LINES
+  end
+
+  def forced?(line)
+    line.split[2] == 'force'
+  end
+
+  # insertions + deletions against base_commit, else merge-base with base_branch; nil if unknown
+  def changed_lines(review_dir, base_branch)
+    return nil unless File.directory?(review_dir)
+
+    meta = begin
+      JSON.parse(File.read(File.join(review_dir, 'metadata.json')))
+    rescue StandardError
+      {}
+    end
+    meta = {} unless meta.is_a?(Hash)
+    base = meta['base_commit']&.to_s
+    unless base
+      branch = meta['base_branch'] || base_branch
+      return nil unless branch
+
+      base = ["origin/#{branch}", branch.to_s].lazy.filter_map do |ref|
+        out, st = Open3.capture2e('git', '-C', review_dir, 'merge-base', ref, 'HEAD')
+        out if st.success?
+      end.first
+      return nil unless base
+    end
+    out, st = Open3.capture2e('git', '-C', review_dir, 'diff', '--shortstat', "#{base.strip}..HEAD")
+    return nil unless st.success?
+
+    out[/(\d+) insertion/, 1].to_i + out[/(\d+) deletion/, 1].to_i
   end
 
   def prepare_findings_dir(project_dir, topic)

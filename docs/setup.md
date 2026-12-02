@@ -170,6 +170,9 @@ only put html there that you wrote or read.
 
 ## Review runner
 
+Before the build, the queue sizes the topic's diff against its base (insertions + deletions) and skips topics above `review.max_changed_lines` (default 5000, `0` turns it off) with a `FAIL-<topic>` window.
+`task enqueue -- --force <project> <topic>` queues a topic that is reviewed regardless of its size.
+
 The queue starts each review as `bin/review-run --done-file <signal> <project> <topic>` in its tmux window.
 Commit reviews run as `bin/review-run --done-file <signal> --commits <project> <from>..<to>`.
 The runner runs one headless agent session per phase of the project's route (`claude -p` unless `review.agent` says otherwise) (see [adding-a-project.md](adding-a-project.md#review-phases)), with `--dangerously-skip-permissions` and `AskUserQuestion` disallowed.

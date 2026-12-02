@@ -24,6 +24,7 @@ review:
   agent: claude                # optional; claude (default), codex, agy, alternate, all or both (see Review agent)
   agents: [claude, agy]        # optional; alternate/all only: the agents taking part, default all three
   primary: claude              # optional; all/both only: the agent that validates and summarizes
+  max_changed_lines: 5000      # optional; skip topics with more changed lines (checked after ingest, before build); 0 = off
   claude:                      # optional; overrides the phases.yaml model/effort of every phase
     model: opus
     effort: high

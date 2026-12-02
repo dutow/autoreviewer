@@ -459,3 +459,201 @@ class ReviewQueueLaunchTest < Minitest::Test
     refute File.exist?(sig)
   end
 end
+
+class ReviewQueueSizeCapTest < Minitest::Test
+  ENV_KEYS = %w[STATE_DIR WORKSPACE_DIR REVIEW_QUEUE_FILE REVIEW_QUEUE_PROCESSED].freeze
+
+  def setup
+    @saved_env = ENV_KEYS.to_h { |k| [k, ENV[k]] }
+    ENV_KEYS.each { |k| ENV.delete(k) }
+    @dir = Dir.mktmpdir
+    @ws = File.join(@dir, 'ws')
+    ENV['STATE_DIR'] = File.join(@dir, 'state')
+    ENV['WORKSPACE_DIR'] = @ws
+    @pdir = File.join(@ws, 'p')
+    @review = File.join(@pdir, 'review', 't1')
+    FileUtils.mkdir_p(@pdir)
+    %w[ingest build].each do |h|
+      File.write(File.join(@pdir, h), "#!/bin/sh\n")
+      File.chmod(0o755, File.join(@pdir, h))
+    end
+    @queue = ReviewQueue.new
+  end
+
+  def teardown
+    FileUtils.rm_rf(@dir)
+    @saved_env.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
+  end
+
+  def project(limit = nil)
+    extra = limit.nil? ? '' : "  max_changed_lines: #{limit}\n"
+    File.write(File.join(@pdir, 'project.yaml'),
+               "ingestion:\n  hook: ingest\nbuild:\n  hook: build\n  default_config: c\n" \
+               "review:\n  command: rev\n#{extra}")
+  end
+
+  def git(*args)
+    out, st = Open3.capture2e('git', '-C', @review, *args)
+    raise out unless st.success?
+    out.strip
+  end
+
+  def git_review(lines:, base_commit: true, base_branch: nil)
+    FileUtils.mkdir_p(@review)
+    git('init', '-q', '-b', 'master')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base')
+    base = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '-b', 'topic')
+    if lines.positive?
+      File.write(File.join(@review, 'f.c'), "x\n" * lines)
+      git('add', 'f.c')
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'change')
+    end
+    meta = { 'topic' => 't1' }
+    meta['base_commit'] = base if base_commit
+    meta['base_branch'] = base_branch if base_branch
+    File.write(File.join(@review, 'metadata.json'), JSON.generate(meta))
+  end
+
+  def stub_pipeline
+    calls = { hooks: [], launched: 0 }
+    @queue.define_singleton_method(:run_hook) { |cmd, cwd:| calls[:hooks] << File.basename(cmd.first); true }
+    @queue.define_singleton_method(:launch_review) { |*| calls[:launched] += 1 }
+    @queue.define_singleton_method(:prepare_findings_dir) { |*| nil }
+    @queue.define_singleton_method(:prune_old) { nil }
+    @queue.define_singleton_method(:notify_failure) { |*| nil }
+    calls
+  end
+
+  def test_changed_lines_from_base_commit
+    git_review(lines: 120)
+    assert_equal 120, @queue.send(:changed_lines, @review, nil)
+  end
+
+  def test_changed_lines_merge_base_fallback
+    git_review(lines: 120, base_commit: false, base_branch: 'master')
+    assert_equal 120, @queue.send(:changed_lines, @review, nil)
+  end
+
+  def test_changed_lines_project_base_branch_fallback
+    git_review(lines: 120, base_commit: false)
+    assert_equal 120, @queue.send(:changed_lines, @review, 'master')
+  end
+
+  def test_changed_lines_nil_without_base
+    git_review(lines: 120, base_commit: false)
+    assert_nil @queue.send(:changed_lines, @review, nil)
+  end
+
+  def test_changed_lines_nil_without_worktree
+    assert_nil @queue.send(:changed_lines, @review, 'master')
+  end
+
+  def test_changed_lines_zero_diff
+    git_review(lines: 0)
+    assert_equal 0, @queue.send(:changed_lines, @review, nil)
+  end
+
+  def test_size_limit
+    assert_equal 5000, @queue.send(:size_limit, {})
+    assert_equal 5000, @queue.send(:size_limit, { 'review' => {} })
+    assert_equal 0, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => 0 } })
+    assert_equal 300, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => '300' } })
+  end
+
+  def test_size_limit_bad_values_use_default
+    out, = capture_io do
+      %w[abc 5k -1].each { |v| assert_equal 5000, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => v } }) }
+      assert_equal 5000, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => -5 } })
+      assert_equal 5000, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => true } })
+    end
+    assert_match(/WARNING: bad review.max_changed_lines/, out)
+    assert_equal 10, @queue.send(:size_limit, { 'review' => { 'max_changed_lines' => '010' } })
+  end
+
+  def test_process_topic_bad_limit_not_dropped
+    project('abc')
+    git_review(lines: 120)
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal 1, calls[:launched]
+  end
+
+  def test_changed_lines_prefers_origin_branch
+    git_review(lines: 0, base_commit: false)
+    old = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'master')
+    File.write(File.join(@review, 'up.c'), "u\n" * 50)
+    git('add', 'up.c')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'upstream')
+    git('update-ref', 'refs/remotes/origin/master', 'HEAD')
+    git('checkout', '-q', '-B', 'topic')
+    git('branch', '-f', 'master', old)
+    File.write(File.join(@review, 'f.c'), "x\n" * 120)
+    git('add', 'f.c')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'change')
+    assert_equal 120, @queue.send(:changed_lines, @review, 'master')
+  end
+
+  def test_changed_lines_non_hash_metadata
+    git_review(lines: 120)
+    File.write(File.join(@review, 'metadata.json'), '[]')
+    assert_equal 120, @queue.send(:changed_lines, @review, 'master')
+    File.write(File.join(@review, 'metadata.json'), 'null')
+    assert_equal 120, @queue.send(:changed_lines, @review, 'master')
+  end
+
+  def test_forced
+    assert @queue.send(:forced?, 'p t1 force')
+    refute @queue.send(:forced?, 'p t1')
+  end
+
+  def test_force_line_parses_as_topic
+    assert_equal ['p', :topic, 't1'], @queue.send(:parse_entry, 'p t1 force')
+  end
+
+  def test_process_topic_skips_over_limit
+    project(100)
+    git_review(lines: 120)
+    calls = stub_pipeline
+    out, = capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal ['ingest'], calls[:hooks]
+    assert_equal 0, calls[:launched]
+    assert_match(/skipped p t1: 120 changed lines > limit 100/, out)
+  end
+
+  def test_process_topic_under_limit_runs
+    project(200)
+    git_review(lines: 120)
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal %w[ingest build], calls[:hooks]
+    assert_equal 1, calls[:launched]
+  end
+
+  def test_process_topic_limit_zero_disables
+    project(0)
+    git_review(lines: 120)
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal 1, calls[:launched]
+  end
+
+  def test_process_topic_force_ignores_limit
+    project(100)
+    git_review(lines: 120)
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1 force') }
+    assert_equal %w[ingest build], calls[:hooks]
+    assert_equal 1, calls[:launched]
+  end
+
+  def test_process_topic_unsized_not_skipped
+    project(100)
+    git_review(lines: 120, base_commit: false)
+    calls = stub_pipeline
+    out, = capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal 1, calls[:launched]
+    assert_match(/WARNING: could not size t1, not skipping/, out)
+  end
+end
