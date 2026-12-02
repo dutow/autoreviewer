@@ -40,7 +40,7 @@ module ReviewRun
     # agent: the one running now, phases run on it; a usage limit may switch it
     # refused: agents whose provider refused this review's content
     Review = Struct.new(:project, :topic, :version, :route, :yaml, :manifest, :phases,
-                        :outdir, :prev_dir, :window, :agents, :agent, :refused, keyword_init: true)
+                        :outdir, :prev_dir, :window, :agents, :agent, :refused, :format, keyword_init: true)
     CommitPhase = Struct.new(:name, :model, :effort)
 
     # agent: force one agent for every run, no switching
@@ -170,9 +170,13 @@ module ReviewRun
 
       prev = FindingsDir.previous_version(project_dir: project_dir(project), topic: topic, version: version)
       Review.new(project: project, topic: topic, version: version, route: route, yaml: yaml,
-                 manifest: manifest, phases: manifest.route(route),
+                 manifest: manifest, phases: manifest.route(route), format: manifest.route(route).first&.format,
                  outdir: File.join(project, 'findings', topic, "v#{version}"), window: "#{project}-#{topic}",
                  prev_dir: prev && File.join(project, prev), agents: agents, refused: [])
+    end
+
+    def format2?(rv)
+      rv.format == 2
     end
 
     def pick_agent(rv, usage)
