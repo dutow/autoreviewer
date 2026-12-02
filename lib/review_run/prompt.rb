@@ -12,6 +12,21 @@ module ReviewRun
                      'findings.json or a reply draft. Do not read or write anything in the version directory outside the ' \
                      'output directory above; another reviewer works there independently.'
 
+    DISCOVERY_NOTE_V2 = 'Discovery pass: other reviewers share the output directory with you. Before anything else read ' \
+                        '`rerun.json` and every existing `findings/F*.md` in it. Run only the setup and code review steps ' \
+                        'of the instructions below, then stop. File only new findings: new `findings/F<n>.md` files and ' \
+                        'their `tests/F<n>.sh` or `tests/F<n>/`. Never modify or delete existing files. Do not write the ' \
+                        'overview, design review, checks, assessment, summary or reply draft.'
+
+    def self.primary_note_v2(agents)
+      return nil if agents.empty?
+
+      names = agents.map { |a| "`#{a}`" }.join(' and ')
+      "#{names} already ran a discovery pass and filed findings in `findings/`. Their findings arrive verified; " \
+        'look for issues they did not file. You may withdraw one of their findings only with a test or trace you ' \
+        'executed. Fill `list` and `post` for all findings, theirs included.'
+    end
+
     def self.primary_note(dirs)
       files = dirs.map { |d| "`#{d}/01-design-review.md` and `#{d}/02-code-review.md`" }.join('; ')
       under = dirs.map { |d| "`#{d}/`" }.join(' or ')

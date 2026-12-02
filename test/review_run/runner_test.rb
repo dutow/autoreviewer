@@ -7,6 +7,7 @@ require 'stringio'
 require 'yaml'
 
 require_relative '../../lib/review_run/runner'
+require_relative '../../lib/review_run/finding'
 
 class RunnerTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
@@ -55,6 +56,13 @@ class RunnerTest < Minitest::Test
       File.write(File.join(dir, 'metadata.json'), JSON.generate('stub' => true) + "\\n")
     RB
     File.chmod(0o755, stub)
+    build = File.join(@base, 'bin', 'findings-build')
+    File.write(build, <<~RB)
+      #!/usr/bin/env ruby
+      dir = File.join(File.dirname(ARGV[1]), 'findings', ARGV[2], 'v2')
+      File.write(File.join(dir, '05-summary.md'), "built\\n")
+    RB
+    File.chmod(0o755, build)
   end
 
   def build_workspace
@@ -1693,5 +1701,218 @@ class RunnerTest < Minitest::Test
     out, st = cli('--agent', 'agy', 'p', 't1')
     assert st.success?, out
     assert_equal %w[agy] * 3, agents_of(calls)
+  end
+
+  def format2_setup(agent: 'both')
+    write_manifest([{ 'name' => 'review', 'prompt' => '01-review.md', 'output' => 'assessment.md', 'format' => 2 }],
+                   route: 'findings')
+    File.write(File.join(@ws, 'p', 'project.yaml'),
+               YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => agent },
+                         'build' => { 'default_config' => 'c' }))
+    FileUtils.mkdir_p(File.join(@ws, 'p', 'builds', 't1', 'c', 'install', 'bin'))
+    prev = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    FileUtils.mkdir_p([File.join(prev, 'findings'), File.join(prev, 'tests')])
+    ReviewRun::Finding.new({ 'id' => 'F001', 'kind' => 'code', 'title' => 'carried', 'state' => 'open',
+                             'repro' => 'tests/F001.sh', 'history' => [{ 'v' => 1, 'repro' => 1, 'state' => 'open' }] },
+                           "body\n").write(File.join(prev, 'findings', 'F001.md'))
+    File.write(File.join(prev, 'tests', 'F001.sh'), "exit 1\n")
+    File.write(File.join(prev, '05-summary.md'), "x\n")
+    File.write(File.join(prev, 'metadata.json'), "{}\n")
+    git('add', '-A', '--', 'p')
+    git('commit', '-q', '-m', 'format2 setup')
+    format2_plan
+  end
+
+  def format2_plan(steps = {})
+    plan({ 'discovery-codex' => { 'write' => %w[findings/F002.md tests/F002.sh], 'commit' => false },
+           'review' => { 'write' => ['assessment.md'] } }.merge(steps))
+  end
+
+  def run_with_prompts(**kw)
+    r = runner(**kw)
+    prompts = []
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      prompts << prompt
+      super(rv, phase, prompt, log, usage)
+    end
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    [ok, prompts]
+  end
+
+  def carry_commits
+    git('log', '--format=%s').lines.count { |l| l.strip == 'review(t1): carry findings (runner)' }
+  end
+
+  def test_format2_runs_carry_before_first_phase
+    format2_setup
+    rerun = "#{OUT_REL}/rerun.json"
+    tracked = -> { git('ls-files', rerun).strip }
+    r = runner
+    seen = []
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      seen << [phase.name, tracked.call]
+      super(rv, phase, prompt, log, usage)
+    end
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal ['discovery-codex', rerun], seen.first
+    assert_equal 1, carry_commits
+    data = JSON.parse(File.read(outdir('rerun.json')))
+    assert_equal 1, data['previous']
+    assert_equal 1, data['findings']['F001']['repro']
+    assert_equal "#{OUT_REL}/findings/F001.md\n", git('ls-files', "#{OUT_REL}/findings/F001.md")
+    assert_includes output, 'carry F001: repro 1'
+  end
+
+  def test_format2_carry_without_default_config_records_no_build
+    format2_setup(agent: 'claude')
+    File.write(File.join(@ws, 'p', 'project.yaml'),
+               YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => 'claude' }))
+    assert run_topic, output
+    assert_equal 'no build', JSON.parse(File.read(outdir('rerun.json')))['findings']['F001']['note']
+  end
+
+  def test_format2_carry_error_fails_review
+    format2_setup
+    FileUtils.mkdir_p(outdir('findings'))
+    File.write(outdir('findings', 'F001.md'), "not a finding\n")
+    refute run_topic
+    assert_empty calls
+    assert_includes output, 'FAILED: carry:'
+  end
+
+  def test_format2_single_agent_runs_carry
+    format2_setup(agent: 'claude')
+    ok, prompts = run_with_prompts
+    assert ok, output
+    assert_equal [%w[review claude]], phase_agents
+    assert_equal 1, carry_commits
+    assert_equal OUT_REL, calls[0]['outdir']
+    refute_includes prompts[0], 'already ran a discovery pass'
+  end
+
+  def test_format2_resume_skips_carry
+    format2_setup
+    format2_plan('review' => { 'write' => ['assessment.md'], 'exit' => 1 })
+    refute run_topic
+    history = ReviewRun::Finding.parse(outdir('findings', 'F001.md')).header['history']
+    assert_equal 2, history.size
+
+    format2_plan
+    assert run_topic, output
+    refute_includes output, 'carry F001'
+    assert_equal 1, carry_commits
+    assert_equal history, ReviewRun::Finding.parse(outdir('findings', 'F001.md')).header['history']
+    assert_includes output, 'skip discovery-codex: done earlier'
+    assert_equal %w[discovery-codex review review], calls.map { |c| c['phase'] }
+  end
+
+  def test_format2_discovery_shares_outdir
+    format2_setup
+    ok, prompts = run_with_prompts
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
+    assert_equal [OUT_REL, OUT_REL], calls.map { |c| c['outdir'] }
+    assert_includes prompts[0], "Output directory: #{OUT_REL}\n"
+    assert_includes prompts[0], ReviewRun::Prompt::DISCOVERY_NOTE_V2
+    refute_includes prompts[0], ReviewRun::Prompt::DISCOVERY_NOTE
+    assert_includes prompts[1], ReviewRun::Prompt.primary_note_v2(['codex'])
+    refute_includes prompts[1], ReviewRun::Prompt::DISCOVERY_NOTE_V2
+    refute File.exist?(outdir('codex'))
+  end
+
+  def test_format2_replay_seeds_no_agent_dir
+    format2_setup
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('discussion.txt'), "thread\n")
+    ok, = run_with_prompts(replay: true)
+    assert ok, output
+    refute File.exist?(outdir('codex'))
+    assert_equal "thread\n", File.read(outdir('discussion.txt'))
+  end
+
+  def test_format2_skipped_discovery_no_primary_note
+    format2_setup
+    ReviewRun::Pause.for(@state, 'codex').set(NOW + (3 * 86_400), by: 'other')
+    ok, prompts = run_with_prompts(clock: -> { NOW })
+    assert ok, output
+    assert_equal [%w[review claude]], phase_agents
+    refute_includes prompts[0], 'already ran a discovery pass'
+  end
+
+  def test_format2_guard_allows_new_findings
+    format2_setup
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md tests/F002.sh tests/F002/a.sql discussion.txt],
+                                        'commit' => false })
+    assert run_topic, output
+    added = %W[#{OUT_REL}/discussion.txt #{OUT_REL}/findings/F002.md #{OUT_REL}/tests/F002.sh
+               #{OUT_REL}/tests/F002/a.sql]
+    commit = git('log', '--format=%H %s').lines.find { |l| l.include?('review(t1): codex discovery (runner)') }
+    assert commit
+    assert_equal added, git('show', '--name-only', '--format=', commit.split.first).lines.map(&:strip) & added
+    assert_equal '', dirty('p/findings')
+    assert_equal [%w[discovery-codex codex ok], %w[review claude ok]], usage_rows
+  end
+
+  def test_format2_guard_rejects_edit_of_existing
+    format2_setup
+    carried = "#{OUT_REL}/findings/F001.md"
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md], 'commit' => false,
+                                        'files' => { File.join(@ws, carried) => 'edited' } })
+    refute run_topic
+    assert_equal %w[discovery-codex], calls.map { |c| c['phase'] }
+    assert_includes output, "discovery modified or wrote outside findings: #{carried}"
+    assert_equal 'failed', usage_rows.first[2]
+  end
+
+  def test_format2_guard_rejects_committed_edit_of_existing
+    format2_setup
+    carried = "#{OUT_REL}/findings/F001.md"
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md], 'commit' => false,
+                                        'files' => { File.join(@ws, carried) => 'edited' }, 'commit_files' => true })
+    refute run_topic
+    assert_includes output, "discovery modified or wrote outside findings: #{carried}"
+    assert_equal '', dirty(carried)
+  end
+
+  def test_format2_guard_rejects_deleted_test_and_new_other_file
+    format2_setup
+    script = File.join(@ws, OUT_REL, 'tests', 'F001.sh')
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md 02-checks.md], 'commit' => false })
+    r = runner
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      FileUtils.rm_f(script) if phase.name == 'discovery-codex'
+      super(rv, phase, prompt, log, usage)
+    end
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    refute ok
+    assert_includes output, "discovery modified or wrote outside findings: #{OUT_REL}/02-checks.md, " \
+                            "#{OUT_REL}/tests/F001.sh"
+  end
+
+  def test_format2_finish_runs_findings_build
+    format2_setup
+    assert run_topic, output
+    assert_equal 'review(t1): add usage', git('log', '-1', '--format=%s').strip
+    assert_includes git('show', '--name-only', '--format=', 'HEAD').lines.map(&:strip), "#{OUT_REL}/05-summary.md"
+    assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
+    assert_equal '', dirty('p/findings')
+  end
+
+  def test_format2_missing_findings_build_warns
+    format2_setup(agent: 'claude')
+    FileUtils.rm_f(File.join(@base, 'bin', 'findings-build'))
+    assert run_topic, output
+    assert_includes output, 'WARNING: findings-build:'
+    refute File.exist?(outdir('05-summary.md'))
+  end
+
+  def test_format1_finish_skips_findings_build
+    assert run_topic, output
+    refute File.exist?(outdir('05-summary.md'))
+    refute File.exist?(outdir('rerun.json'))
   end
 end

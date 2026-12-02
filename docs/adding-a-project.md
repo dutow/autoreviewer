@@ -51,7 +51,7 @@ Without it every review runs on claude, as before.
 - `codex` - every phase runs as `codex exec`.
 - `agy` - every phase runs as `agy --print` (Antigravity CLI).
 - `alternate` - each review runs on one agent of `agents`, taking turns between versions.
-- `all` - every agent of `agents` on one review: the others run a discovery pass each, `primary` validates and summarizes; needs `route: single`, any other route fails the review.
+- `all` - every agent of `agents` on one review: the others run a discovery pass each, `primary` validates and summarizes; needs `route: single` or `findings`, any other route fails the review.
 - `both` - the old name of `all` with `agents: [claude, codex]`; an explicit `agents` list wins.
 
 `agents` lists the agents `alternate` and `all` use, in any order; they always go claude, codex, agy.

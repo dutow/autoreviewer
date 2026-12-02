@@ -5,6 +5,7 @@ module ReviewRun
     NAMES = %w[claude codex agy].freeze
     MULTI = %w[all both].freeze
     MODES = (NAMES + %w[alternate] + MULTI).freeze
+    MULTI_ROUTES = %w[single findings].freeze
     BOTH_POOL = %w[claude codex].freeze
     DEFAULTS = {
       'codex' => { 'model' => 'gpt-6.2-astra', 'effort' => 'xhigh' },
@@ -57,8 +58,8 @@ module ReviewRun
           raise ConfigError, "review.primary: '#{@primary}' not in review.agents (#{@pool.join(', ')})"
         end
         # route nil: the mode is not used, its route rule not checked
-        if multi? && route && route != 'single'
-          raise ConfigError, "review.agent: '#{@mode}' needs route single, got '#{route}'"
+        if multi? && route && !MULTI_ROUTES.include?(route)
+          raise ConfigError, "review.agent: '#{@mode}' needs route #{MULTI_ROUTES.join(' or ')}, got '#{route}'"
         end
       end
 

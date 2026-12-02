@@ -14,6 +14,7 @@ require_relative 'codex_session'
 require_relative 'agy_session'
 require_relative 'pause'
 require_relative 'agents'
+require_relative 'carry'
 
 module ReviewRun
   class RunError < StandardError; end
@@ -36,6 +37,8 @@ module ReviewRun
     DISCOVERY_OUTPUT = '02-code-review.md'.freeze
     DISCOVERY_SKIP = 'usage limit (long)'.freeze
     DISCOVERY_REFUSED = 'refused'.freeze
+    # what a format-2 discovery may add, relative to the outdir
+    DISCOVERY_ADDS = %r{\A(?:findings/F\d+\.md|tests/F\d+(?:\.sh|/.+)|discussion\.txt|patches/.+|00-overview\.md)\z}
 
     # agent: the one running now, phases run on it; a usage limit may switch it
     # refused: agents whose provider refused this review's content
@@ -82,13 +85,14 @@ module ReviewRun
       rv.agent = pick_agent(rv, usage)
       say "=== review #{project}/#{topic} v#{rv.version}, route #{rv.route}, #{rv.phases.size} phases, " \
           "#{agent_desc(rv)}"
+      return false if format2?(rv) && !run_carry(rv)
 
       rv.phases.each_with_index do |phase, idx|
         if (why = skip_reason(rv, phase, outdir_abs, usage))
           say "skip #{phase.name}: #{why}"
           next if commit_output(rv, phase)
 
-          return fail_review(project, topic, "could not commit #{File.join(rv.outdir, phase.output)}")
+          return fail_review(project, topic, "could not commit #{File.join(rv.outdir, phase.output.to_s)}")
         end
         return false unless run_phase(rv, phase, idx, usage)
       end
@@ -179,6 +183,25 @@ module ReviewRun
       rv.format == 2
     end
 
+    # carried findings of the previous version, committed before any agent runs
+    def run_carry(rv)
+      config = YAML.safe_load_file(rv.yaml) || {}
+      cfg = config.dig('build', 'default_config')
+      bin = ->(t) { cfg ? File.join(@workspace_dir, rv.project, 'builds', t, cfg, 'install', 'bin') : File::NULL }
+      carry = Carry.new(workspace_dir: @workspace_dir, project: rv.project, topic: rv.topic, version: rv.version,
+                        outdir: rv.outdir, prev_dir: rv.prev_dir, pgbin: bin.call(rv.topic),
+                        master_pgbin: bin.call('master'), timeout: config.dig('review', 'repro_timeout') || 300,
+                        out: @out)
+      return true if carry.done?
+
+      carry.run
+      return true if !carry.done? || commit([rv.outdir], "review(#{rv.topic}): carry findings (runner)")
+
+      fail_review(rv.project, rv.topic, "could not commit carried findings in #{rv.outdir}")
+    rescue StandardError => e
+      fail_review(rv.project, rv.topic, "carry: #{e.class}: #{e.message}")
+    end
+
     def pick_agent(rv, usage)
       return @forced if @forced
 
@@ -251,6 +274,7 @@ module ReviewRun
         return "#{rv.phases.last.name}: #{why}" if why
       end
       return 'skipped earlier' if usage.last_status(phase.name) == 'skipped'
+      return 'done earlier' if format2?(rv) && discovery?(rv, phase) && usage.last_status(phase.name) == 'ok'
 
       if phase.output && File.exist?(File.join(outdir_abs, phase.output)) &&
          !%w[failed limit refused].include?(usage.last_status(phase.name))
@@ -305,7 +329,11 @@ module ReviewRun
 
     def phase_failure(rv, phase, result, status)
       reason = session_failure(rv.agent, result, status)
-      return reason if reason || !phase.output
+      return reason if reason
+      if format2?(rv) && discovery?(rv, phase)
+        return commit_output(rv, phase) ? nil : "could not commit #{rv.outdir}"
+      end
+      return nil unless phase.output
 
       file = File.join(rv.outdir, phase.output)
       return "output #{file} missing" unless File.exist?(File.join(@workspace_dir, file))
@@ -457,8 +485,8 @@ module ReviewRun
       @versions[agent] ||= @sessions[agent].version
     end
 
-    # all/both: the route's one phase runs as discovery on each secondary into <outdir>/<agent>/,
-    # pool order, then as itself on the primary
+    # all/both: the route's one phase runs as discovery on each secondary into <outdir>/<agent>/
+    # (format 2: into <outdir>), pool order, then as itself on the primary
 
     def multi?(rv)
       !@forced && rv.agents.multi?
@@ -474,7 +502,7 @@ module ReviewRun
     end
 
     def discovery_dir(rv, agent)
-      File.join(rv.outdir, agent)
+      format2?(rv) ? rv.outdir : File.join(rv.outdir, agent)
     end
 
     def multi_phases(rv)
@@ -482,7 +510,7 @@ module ReviewRun
 
       ph = rv.phases.first
       rv.agents.secondaries.map do |a|
-        Phase.new(**ph.to_h.merge(name: "#{DISCOVERY}#{a}", output: "#{a}/#{DISCOVERY_OUTPUT}"))
+        Phase.new(**ph.to_h.merge(name: "#{DISCOVERY}#{a}", output: format2?(rv) ? nil : "#{a}/#{DISCOVERY_OUTPUT}"))
       end + [ph]
     end
 
@@ -494,7 +522,9 @@ module ReviewRun
       ctx.index = ctx.total = 1
       if (agent = discovery_agent(rv, phase))
         ctx.outdir = discovery_dir(rv, agent)
-        ctx.note = Prompt::DISCOVERY_NOTE
+        ctx.note = format2?(rv) ? Prompt::DISCOVERY_NOTE_V2 : Prompt::DISCOVERY_NOTE
+      elsif format2?(rv)
+        ctx.note = Prompt.primary_note_v2(discovered_agents(rv, usage))
       elsif (dirs = discovered_dirs(rv, usage)).any?
         ctx.note = Prompt.primary_note(dirs)
       end
@@ -509,6 +539,10 @@ module ReviewRun
         dir = discovery_dir(rv, a)
         dir if File.exist?(File.join(@workspace_dir, dir, DISCOVERY_OUTPUT))
       end
+    end
+
+    def discovered_agents(rv, usage)
+      rv.agents.secondaries.select { |a| a != rv.agent && usage.last_status("#{DISCOVERY}#{a}") == 'ok' }
     end
 
     # sets the agent before each try; false: skip the discovery, its agent is long-limited.
@@ -607,6 +641,8 @@ module ReviewRun
     # runs on every discovery exit: changes under outdir since base (committed, staged, untracked)
     # outside the discovery subdir; no revert, the agent may have committed them
     def discovery_guard(rv, agent, base, dirty_before)
+      return findings_guard(rv, base, dirty_before) if format2?(rv)
+
       ok, committed = git('diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--', rv.outdir,
                           stdout_only: true)
       status = dirty_paths(rv)
@@ -616,6 +652,20 @@ module ReviewRun
       "discovery wrote outside #{discovery_dir(rv, agent)}: #{stray.join(', ')}" unless stray.empty?
     end
 
+    # format 2: only added files matching DISCOVERY_ADDS; any change to a file present at base is stray
+    def findings_guard(rv, base, dirty_before)
+      ok, diff = git('diff', '--name-status', '--no-renames', '-z', base, 'HEAD', '--', rv.outdir, stdout_only: true)
+      st_ok, status = git('status', '--porcelain', '--no-renames', '-z', '--untracked-files=all', '--', rv.outdir,
+                          stdout_only: true)
+      return 'discovery guard: git failed' unless ok && st_ok
+
+      added = diff.split("\0").each_slice(2).to_h { |st, path| [path, st == 'A'] }
+      status.split("\0").each { |e| added[e[3..]] = e.start_with?('??', 'A') unless added.key?(e[3..]) }
+      stray = added.reject { |path, add| add && path.delete_prefix("#{rv.outdir}/").match?(DISCOVERY_ADDS) }.keys
+      stray = (outside_discovery(rv, nil, stray) - dirty_before).sort
+      "discovery modified or wrote outside findings: #{stray.join(', ')}" unless stray.empty?
+    end
+
     # staged, modified or untracked under outdir; false when git fails
     def dirty_paths(rv)
       ok, status = git('status', '--porcelain', '--no-renames', '-z', '--untracked-files=all', '--', rv.outdir,
@@ -623,10 +673,11 @@ module ReviewRun
       ok && status.split("\0").map { |e| e[3..] }
     end
 
+    # agent nil or format 2: all paths but the exempt ones
     def outside_discovery(rv, agent, paths)
-      own = "#{discovery_dir(rv, agent)}/"
+      own = "#{discovery_dir(rv, agent)}/" if agent && !format2?(rv)
       exempt = %w[metadata.json usage.json].map { |f| File.join(rv.outdir, f) }
-      paths.uniq.reject { |f| f.start_with?(own) || exempt.include?(f) }
+      paths.uniq.reject { |f| (own && f.start_with?(own)) || exempt.include?(f) }
     end
 
     def head
@@ -637,7 +688,8 @@ module ReviewRun
     end
 
     def finish(rv, usage)
-      run_findings_metadata(rv)
+      run_findings_tool(rv, 'findings-build') if format2?(rv)
+      run_findings_tool(rv, 'findings-metadata')
       return fail_review(rv.project, rv.topic, 'could not commit usage.json') unless save_usage(rv, usage, done: true)
 
       say "=== review #{rv.project}/#{rv.topic} done"
@@ -650,18 +702,19 @@ module ReviewRun
       meta = File.join(rv.outdir, 'metadata.json')
       paths = [meta]
       paths << File.join(rv.outdir, 'findings.json') if done
+      paths << File.join(rv.outdir, '05-summary.md') if done && format2?(rv)
       return commit(paths, "review(#{rv.topic}): update metadata") unless usage.changed?
 
       usage.write
       commit([File.join(rv.outdir, 'usage.json')] + paths, "review(#{rv.topic}): add usage")
     end
 
-    def run_findings_metadata(rv)
-      out, st = Open3.capture2e(File.join(@base_dir, 'bin', 'findings-metadata'), '--project', rv.yaml, rv.topic)
+    def run_findings_tool(rv, name)
+      out, st = Open3.capture2e(File.join(@base_dir, 'bin', name), '--project', rv.yaml, rv.topic)
       out.each_line { |l| @out.print "  #{l}" }
-      say 'WARNING: findings-metadata failed (continuing)' unless st.success?
+      say "WARNING: #{name} failed (continuing)" unless st.success?
     rescue SystemCallError => e
-      say "WARNING: findings-metadata: #{e.message}"
+      say "WARNING: #{name}: #{e.message}"
     end
 
     def log_usage(rv, phase, status, result)

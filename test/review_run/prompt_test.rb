@@ -110,6 +110,23 @@ class PromptTest < Minitest::Test
     assert_includes note, 'yours as well'
   end
 
+  def test_primary_note_v2_names_agents
+    note = ReviewRun::Prompt.primary_note_v2(%w[codex agy])
+    assert_includes note, '`codex` and `agy`'
+    assert_includes note, '`findings/`'
+    assert_includes note, 'withdraw'
+    assert_includes note, '`list`'
+    assert note.ascii_only?
+    assert_nil ReviewRun::Prompt.primary_note_v2([])
+  end
+
+  def test_discovery_note_v2
+    note = ReviewRun::Prompt::DISCOVERY_NOTE_V2
+    assert_includes note, '`rerun.json`'
+    assert_includes note, '`findings/F*.md`'
+    assert note.ascii_only?
+  end
+
   def test_header_has_agent
     with_setup do |m, ph|
       out = ReviewRun::Prompt.render(manifest: m, phase: ph, ctx: ctx(agent: 'codex'))

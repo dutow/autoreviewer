@@ -37,6 +37,7 @@ class AgentsTest < Minitest::Test
     assert_raises(ReviewRun::Agents::ConfigError) { cfg('agent' => 'both', 'primary' => 'x') }
     assert_raises(ReviewRun::Agents::ConfigError) { cfg({ 'agent' => 'both' }, route: 'full') }
     assert_equal 'both', cfg({ 'agent' => 'both' }, route: nil).mode
+    assert_equal 'both', cfg({ 'agent' => 'both' }, route: 'findings').mode
     assert_raises(ReviewRun::Agents::ConfigError) { cfg({ 'agent' => 'gemini' }, route: nil) }
   end
 
