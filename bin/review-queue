@@ -116,9 +116,9 @@ class ReviewQueue
   def line_agents(line)
     project, kind, = parse_entry(line)
     return nil if kind == :invalid
-    return ReviewRun::Agents::Config.from_project({}, route: nil) if kind == :commits
-
     config, = load_project(project)
+    return ReviewRun::Agents::Config.single_run(config) if kind == :commits
+
     review = (config || {})['review'] || {}
     ReviewRun::Agents::Config.from_project(config, route: (review['route'] || 'full').to_s)
   rescue StandardError

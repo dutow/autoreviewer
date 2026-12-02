@@ -463,6 +463,38 @@ class RunnerTest < Minitest::Test
     refute File.exist?(File.join(@ws, 'p', 'findings'))
   end
 
+  def commits_agent(review)
+    setup_commits
+    yaml = File.join(@ws, 'p', 'project.yaml')
+    File.write(yaml, YAML.dump(YAML.safe_load_file(yaml).merge('review' => { 'phases' => 'p' }.merge(review))))
+  end
+
+  def test_commits_use_project_agent
+    commits_agent('agent' => 'codex')
+    assert run_commits, output
+    assert_equal %w[codex], agents_of(calls)
+    assert_equal [%w[codex gpt-6.2-astra ok]], usage_log.map { |e| e.values_at('agent', 'model', 'status') }
+  end
+
+  def test_commits_all_mode_runs_once_on_unpaused
+    commits_agent('route' => 'single', 'agent' => 'all')
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + 86_400, by: 'other')
+    ReviewRun::Pause.for(@state, 'codex').set(NOW + 86_400, by: 'other')
+    assert run_commits(clock: -> { NOW }), output
+    assert_equal %w[agy], agents_of(calls)
+    assert_equal %w[commits], calls.map { |c| c['phase'] }
+  end
+
+  def test_commits_alternate_switches_on_limit
+    commits_agent('agent' => 'alternate', 'agents' => %w[claude codex])
+    plan('commits' => { 'limit_times' => 1 })
+    assert run_commits(clock: -> { NOW }), output
+    first = agents_of(calls).first
+    assert_equal [first, (%w[claude codex] - [first]).first], agents_of(calls)
+    assert_equal %w[limit ok], usage_log.map { |l| l['status'] }
+    assert_empty @slept
+  end
+
   def test_commits_mode_failure_and_missing_command
     setup_commits
     plan('commits' => { 'exit' => 1 })

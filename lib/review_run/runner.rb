@@ -104,12 +104,19 @@ module ReviewRun
       raise RunError, "bad range #{range.inspect}, expected FROM..TO" if from.to_s.empty? || to.to_s.empty?
 
       window = "#{project}-commits-#{from[0, 7]}-#{to[0, 7]}"
+      path = commit_command_path(project)
+      begin
+        agents = Agents::Config.single_run(YAML.safe_load_file(File.join(project_dir(project), 'project.yaml')))
+      rescue Agents::ConfigError => e
+        raise RunError, "#{project}/project.yaml: #{e.message}"
+      end
       rv = Review.new(project: project, topic: range, version: nil, route: 'commits', window: window,
-                      agents: Agents::Config.from_project({}, route: 'commits'), agent: 'claude', refused: [])
+                      agents: agents, refused: [])
+      rv.agent = pick_agent(rv, nil)
       phase = CommitPhase.new('commits', 'opus', nil)
-      prompt = Prompt.render_command(path: commit_command_path(project), args: range)
+      prompt = Prompt.render_command(path: path, args: range)
       log = File.join(@state_dir, 'logs', window, 'commits.jsonl')
-      say "=== commit review #{project} #{range}, model opus"
+      say "=== commit review #{project} #{range}, #{agent_desc(rv)}, model #{rv.agents.model(rv.agent, phase)}"
       _started, result, status, reason = run_past_limit(rv, phase, log) { prompt }
       reason ||= session_failure(rv.agent, result, status)
       log_usage(rv, phase, reason ? 'failed' : 'ok', result)
@@ -177,7 +184,7 @@ module ReviewRun
 
       now = @clock.call
       prev = rv.prev_dir && (Usage.review_agent(File.join(@workspace_dir, rv.prev_dir, 'usage.json')) || 'claude')
-      Agents.pick_alternate(topic: rv.topic, current: usage.last_agent, previous: prev, pool: rv.agents.pool,
+      Agents.pick_alternate(topic: rv.topic, current: usage&.last_agent, previous: prev, pool: rv.agents.pool,
                             paused: ->(a) { @pauses[a].active?(now) })
     end
 

@@ -30,6 +30,17 @@ module ReviewRun
         new((config || {})['review'] || {}, route)
       end
 
+      # one run, no discovery passes: all/both pick one pool agent like alternate
+      def self.single_run(config)
+        review = (config || {})['review'] || {}
+        mode = review['agent'].to_s
+        if MULTI.include?(mode)
+          review = review.merge('agent' => 'alternate',
+                                'agents' => review['agents'] || (mode == 'both' ? BOTH_POOL : NAMES))
+        end
+        new(review, nil)
+      end
+
       def initialize(review, route)
         @mode = (review['agent'] || 'claude').to_s
         unless MODES.include?(@mode)

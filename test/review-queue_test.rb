@@ -92,11 +92,29 @@ class ReviewQueuePauseTest < Minitest::Test
     assert held('p t1').first
   end
 
-  def test_commit_batch_held_by_claude_pause
+  def test_commit_batch_held_by_project_agent
     project('p', "  agent: codex\n")
+    @claude.set(@short, by: 'x')
+    refute held('p commits a..b').first
+    @codex.set(@short, by: 'x')
+    assert held('p commits a..b').first
+  end
+
+  def test_commit_batch_all_held_only_when_pool_paused
+    project('p', "  route: single\n  agent: all\n")
+    @claude.set(@long, by: 'x')
     @codex.set(@short, by: 'x')
     refute held('p commits a..b').first
+    ReviewRun::Pause.for(@state, 'agy').set(@short, by: 'x')
+    assert held('p commits a..b').first
+  end
+
+  def test_commit_batch_both_ignores_agy_pause
+    project('p', "  route: single\n  agent: both\n")
     @claude.set(@short, by: 'x')
+    ReviewRun::Pause.for(@state, 'agy').set(@short, by: 'x')
+    refute held('p commits a..b').first
+    @codex.set(@short, by: 'x')
     assert held('p commits a..b').first
   end
 

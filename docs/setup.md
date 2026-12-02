@@ -223,7 +223,7 @@ Before starting a topic the queue holds it only when no agent can serve it, by t
 | `alternate` | every agent of `agents` paused |
 | `all` / `both` | an agent of `agents` short-paused, or all of them long-paused |
 
-Commit batches always need claude.
+Commit batches run once on one agent: `all` / `both` count as `alternate` over `agents`.
 The queue stays in order, so a held topic blocks the ones behind it.
 It prints `holding <entry>: <agent> paused until ... (usage limit)` once per pause and polls every 30 seconds.
 If the project config is invalid the queue does not hold the topic; the runner reports the error.
