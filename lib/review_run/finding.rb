@@ -27,7 +27,7 @@ module ReviewRun
     attr_reader :header, :body
 
     def self.parse(path)
-      text = File.read(path).gsub("\r\n", "\n")
+      text = File.read(path, encoding: 'UTF-8').scrub.gsub("\r\n", "\n")
       m = FRONT_MATTER.match(text) or raise Error, "#{path}: missing front matter"
       begin
         header = stringify_times(YAML.safe_load(m[1], permitted_classes: [Date, Time]))

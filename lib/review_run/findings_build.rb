@@ -8,6 +8,8 @@ module ReviewRun
     HEADER_RE = /\A\*\*(#{HEADER_KEYS.join('|')}):\*\*\s*(.*)\z/
     JSON_KEYS = %w[id title kind severity post state list verified repro found_by history].freeze
     LIVE = %w[open regressed].freeze
+    DEFAULTS = { 'state' => 'open', 'kind' => 'code', 'post' => 'FYI' }.freeze
+    NOT_CREDITED = %w[fixed dismissed closed].freeze
     TERMINAL_SECTIONS = { 'withdrawn' => 'withdrawn', 'fixed' => 'fixed', 'dismissed' => 'dismissed',
                           'closed' => 'closed' }.freeze
 
@@ -21,9 +23,10 @@ module ReviewRun
     def run
       @warnings = []
       @findings = load_findings
+      @history_findings = history_findings
       @header, @assessment = read_assessment
-      File.write(File.join(@vdir, 'findings.json'), "#{JSON.pretty_generate(findings_json)}\n")
-      File.write(File.join(@vdir, '05-summary.md'), summary)
+      write_text('findings.json', "#{JSON.pretty_generate(findings_json)}\n")
+      write_text('05-summary.md', summary)
       @warnings
     end
 
@@ -37,13 +40,47 @@ module ReviewRun
     end
 
     def load_findings
-      Dir.glob(File.join(@vdir, 'findings', 'F*.md')).sort.filter_map do |path|
+      finding_paths(@vdir).filter_map do |path|
         f = Finding.parse(path)
+        apply_defaults(f.header)
         Entry.new(f.header, f.body, section_of(f.header))
       rescue Finding::Error, SystemCallError, ArgumentError => e
         @warnings << "#{path}: skipped: #{e.message}"
         nil
       end
+    end
+
+    def finding_paths(dir)
+      Dir.glob(File.join(dir, 'findings', 'F*.md')).sort_by { |p| [File.basename(p)[/\d+/].to_i, p] }
+    end
+
+    def apply_defaults(h)
+      DEFAULTS.each do |k, v|
+        next unless h[k].nil?
+
+        @warnings << "#{h['id']}: missing #{k}, using #{v}"
+        h[k] = v
+      end
+      return unless h['first_seen'].nil?
+
+      @warnings << "#{h['id']}: missing first_seen, using #{@version}"
+      h['first_seen'] = @version
+    end
+
+    def history_findings
+      latest = {}
+      Dir.glob(File.join(File.dirname(@vdir), 'v*')).each do |dir|
+        v = File.basename(dir)[/\Av(\d+)\z/, 1]&.to_i
+        next unless v
+
+        finding_paths(dir).each do |path|
+          f = Finding.parse(path)
+          latest[f.id] = [v, f.header] if latest[f.id].nil? || latest[f.id][0] <= v
+        rescue Finding::Error, SystemCallError, ArgumentError
+          next
+        end
+      end
+      latest.values.map(&:last).sort_by { |h| [h['id'][/\d+/].to_i, h['id']] }
     end
 
     def section_of(h)
@@ -57,7 +94,7 @@ module ReviewRun
         'post' => live.count(&:postable?), 'fyi' => live.count { |f| f['post'] == 'FYI' },
         'withdrawn' => @findings.count { |f| f.section == 'withdrawn' },
         'findings' => @findings.map { |f| finding_json(f) },
-        'credits' => Credits.credits(@findings.map { |f| credit_input(f) }, participants) }
+        'credits' => Credits.credits(credited.map { |f| credit_input(f) }, participants) }
     end
 
     def finding_json(f)
@@ -67,16 +104,25 @@ module ReviewRun
       h.merge('section' => f.section)
     end
 
+    def credited
+      @findings.reject { |f| NOT_CREDITED.include?(f.section) }
+    end
+
     def credit_input(f)
       { 'found_by' => f.found_by, 'post' => f['post'], 'section' => f.section }
     end
 
     def participants
-      phases = JSON.parse(File.read(File.join(@vdir, 'usage.json')))['phases']
-      Array(phases).select { |p| p.is_a?(Hash) && p['status'] == 'ok' }.map { |p| p['agent'] }
+      phases = JSON.parse(read_text(File.join(@vdir, 'usage.json')))['phases']
+      ok = Array(phases).select { |p| p.is_a?(Hash) && p['status'] == 'ok' }
+      ok.map { |p| Credits::AGENTS.include?(p['agent']) ? p['agent'] : 'claude' }
     rescue SystemCallError, JSON::ParserError
       []
     end
+
+    def read_text(path) = File.read(path, encoding: 'UTF-8').scrub
+
+    def write_text(name, text) = File.write(File.join(@vdir, name), text, encoding: 'UTF-8')
 
     def read_assessment
       path = File.join(@vdir, 'assessment.md')
@@ -84,7 +130,7 @@ module ReviewRun
         @warnings << "#{path}: missing"
         return [{}, '']
       end
-      lines = File.read(path).lines.map(&:chomp)
+      lines = read_text(path).lines.map(&:chomp)
       lines.shift while lines.first&.strip&.empty?
       header = {}
       while header.size < 4 && (m = lines.first&.match(HEADER_RE))
@@ -92,14 +138,21 @@ module ReviewRun
         lines.shift
         lines.shift while header.size < 4 && lines.first&.strip&.empty?
       end
+      if (HEADER_KEYS - ['Post']).count { |k| header.key?(k) } < 3
+        @warnings << "#{path}: fewer than 3 of Idea verdict/Design verdict/Readiness recognised"
+      end
       [header, lines.join("\n").strip]
     end
 
     def points
       @points ||= begin
-        design_first = !@header.fetch('Idea verdict', '').match?(/ENDORSED|PLAUSIBLE/)
-        @findings.select(&:postable?).sort_by { |f| [rank(f, design_first), f['id']] }
+        @findings.select(&:postable?).sort_by { |f| [rank(f, design_first?), f['id'][/\d+/].to_i, f['id']] }
       end
+    end
+
+    def design_first?
+      idea = @header.fetch('Idea verdict', '').sub(/\A[\s*_]+/, '')
+      !idea.match?(/\A(ENDORSED|PLAUSIBLE)\b/) || idea.match?(/\b(PoC|WIP)\b/i)
     end
 
     def carried_unposted?(f)
@@ -119,9 +172,21 @@ module ReviewRun
 
     def post_line
       agent = @header['Post'].to_s
-      return agent if agent.match?(/\A(moot\b|optional \+1)/)
+      if agent.match?(/\A(moot\b|optional \+1)/)
+        warn_optional_with_points if agent.start_with?('optional')
+        return agent
+      end
 
-      points.empty? ? 'nothing to post' : "yes, #{points.size} points"
+      return 'nothing to post' if points.empty?
+
+      "yes, #{points.size} #{points.size == 1 ? 'point' : 'points'}"
+    end
+
+    def warn_optional_with_points
+      return if points.empty? || @warned_optional
+
+      @warned_optional = true
+      @warnings << "Post is 'optional +1' but #{points.size} postable points exist"
     end
 
     def short_form?
@@ -165,7 +230,10 @@ module ReviewRun
     end
 
     def post_text(f)
-      section(f.body, 'Post') || f.body.strip.split(/\n\s*\n/).first.to_s.strip
+      text = section(f.body, 'Post')
+      return text unless text.nil? || text.empty?
+
+      f.body.lines.reject { |l| l.start_with?('#') }.join.strip.split(/\n\s*\n/).first.to_s.strip
     end
 
     def section(text, heading)
@@ -185,13 +253,18 @@ module ReviewRun
 
     def checked_section
       path = File.join(@vdir, '02-checks.md')
-      text = File.file?(path) ? section(File.read(path), 'What was checked') : nil
+      text = File.file?(path) ? section(read_text(path), 'What was checked') : nil
       ['## What was checked', '', text.nil? || text.empty? ? 'not recorded' : text]
     end
 
     def fyi_section
       items = @findings.select { |f| f.live? && f['post'] == 'FYI' }
-      bullet_section('FYI Findings', items) { |f| "#{f['severity']} #{f['title']} (#{f['location']})" }
+      bullet_section('FYI Findings', items) { |f| fyi_line(f) }
+    end
+
+    def fyi_line(f)
+      line = [f['severity'], f['title']].compact.join(' ')
+      f['location'] ? "#{line} (#{f['location']})" : line
     end
 
     def dismissed_section
@@ -219,10 +292,10 @@ module ReviewRun
     end
 
     def history_section
-      versions = @findings.flat_map { |f| history_of(f).keys }.uniq.sort
+      versions = @history_findings.flat_map { |f| history_of(f).keys }.uniq.sort
       return nil if versions.empty?
 
-      rows = @findings.map do |f|
+      rows = @history_findings.map do |f|
         h = history_of(f)
         ([f['id']] + versions.map { |v| h[v] ? cell(h[v]) : '-' }).join(' | ')
       end

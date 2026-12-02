@@ -66,7 +66,8 @@ class FindingsBuildTest < Minitest::Test
   def build
     fb = ReviewRun::FindingsBuild.new(vdir: @vdir, topic_dir: @topic_dir)
     warnings = fb.run
-    [warnings, JSON.parse(File.read(File.join(@vdir, 'findings.json'))), File.read(File.join(@vdir, '05-summary.md'))]
+    [warnings, JSON.parse(File.read(File.join(@vdir, 'findings.json'), encoding: 'UTF-8')),
+     File.read(File.join(@vdir, '05-summary.md'), encoding: 'UTF-8')]
   end
 
   def test_counts_and_sections
@@ -149,12 +150,12 @@ class FindingsBuildTest < Minitest::Test
 
   def test_credits_unique_only_multi_agent
     _, data, = build
-    assert_equal({ 'claude' => { 'reported' => 3, 'unique' => 2, 'post' => 3, 'withdrawn' => 1 },
-                   'codex' => { 'reported' => 4, 'unique' => 3, 'post' => 3, 'withdrawn' => 0 } }, data['credits'])
+    assert_equal({ 'claude' => { 'reported' => 2, 'unique' => 1, 'post' => 2, 'withdrawn' => 1 },
+                   'codex' => { 'reported' => 3, 'unique' => 2, 'post' => 2, 'withdrawn' => 0 } }, data['credits'])
     write_usage(%w[claude])
     File.delete(*Dir.glob(File.join(@vdir, 'findings', 'F00[2-4].md')), File.join(@vdir, 'findings', 'F006.md'))
     _, data, = build
-    assert_equal({ 'claude' => { 'reported' => 2, 'unique' => 0, 'post' => 2, 'withdrawn' => 1 } }, data['credits'])
+    assert_equal({ 'claude' => { 'reported' => 1, 'unique' => 0, 'post' => 1, 'withdrawn' => 1 } }, data['credits'])
   end
 
   def test_malformed_file_skipped
@@ -177,13 +178,15 @@ class FindingsBuildTest < Minitest::Test
 
   def test_cli_uses_current_version
     proj = Dir.mktmpdir('fbproj')
+    write_assessment(idea: "ENDORSED -- caf\u00e9")
+    finding('F009', dismissed_by: "J\u00f3zsef 2026-11-01", state: 'dismissed')
     FileUtils.mkdir_p(File.join(proj, 'review', 't1'))
     File.write(File.join(proj, 'project.yaml'), "name: p\n")
     File.write(File.join(proj, 'review', 't1', 'metadata.json'), '{"version": 2}')
     FileUtils.cp_r(File.join(@root, 'findings'), proj)
     FileUtils.rm_rf(File.join(proj, 'findings', 't1', 'v2', 'findings.json'))
     File.write(File.join(proj, 'findings', 't1', 'v2', 'findings', 'F008.md'), 'broken')
-    out, err, st = Open3.capture3(BIN, '--project', File.join(proj, 'project.yaml'), 't1')
+    out, err, st = Open3.capture3({ 'LANG' => 'C', 'LC_ALL' => 'C' }, BIN, '--project', File.join(proj, 'project.yaml'), 't1')
     assert st.success?, err
     assert_match(/F008\.md/, err)
     assert File.exist?(File.join(proj, 'findings', 't1', 'v2', 'findings.json'))
@@ -192,7 +195,106 @@ class FindingsBuildTest < Minitest::Test
     refute st.success?
     _, _, st = Open3.capture3(BIN)
     refute st.success?
-    FileUtils.rm_rf(proj)
     assert_match(/wrote/, out)
+  ensure
+    FileUtils.rm_rf(proj)
+  end
+
+  def only(*ids)
+    keep = ids.map { |i| File.join(@vdir, 'findings', "#{i}.md") }
+    (Dir.glob(File.join(@vdir, 'findings', '*.md')) - keep).each { |f| File.delete(f) }
+  end
+
+  def titles(md) = md.scan(/^### \d+\. (Title F\d+)/).flatten
+
+  def test_design_first_on_poc_or_wip_and_anchored_verdict
+    write_assessment(idea: 'ENDORSED -- but PoC only')
+    assert_equal ['Title F003'], titles(build[2]).first(1)
+    write_assessment(idea: 'REJECTED -- was ENDORSED by others')
+    assert_equal ['Title F003'], titles(build[2]).first(1)
+    write_assessment(idea: 'PLAUSIBLE -- fine')
+    assert_equal ['Title F001'], titles(build[2]).first(1)
+  end
+
+  def test_history_includes_findings_of_older_versions
+    old = File.join(@topic_dir, 'v1', 'findings')
+    FileUtils.mkdir_p(old)
+    h = { 'id' => 'F020', 'title' => 'Gone', 'state' => 'closed', 'history' => [{ 'v' => 1, 'state' => 'open', 'repro' => 1 }] }
+    File.write(File.join(old, 'F020.md'), "#{YAML.dump(h)}---\nx\n")
+    _, data, md = build
+    assert_match(/\| F020 \| open\/1 \| - \|/, md)
+    assert_equal 7, data['findings'].size
+    assert_equal 3, data['post']
+  end
+
+  def test_non_ascii_with_ascii_default_external
+    write_assessment(idea: "ENDORSED -- caf\u00e9")
+    finding('F009', state: 'dismissed', dismissed_by: "J\u00f3zsef 2026-11-01")
+    old = Encoding.default_external
+    verbose = $VERBOSE
+    $VERBOSE = nil
+    Encoding.default_external = Encoding::US_ASCII
+    begin
+      warnings, _, md = build
+      assert_empty warnings
+    ensure
+      Encoding.default_external = old
+      $VERBOSE = verbose
+    end
+    assert_includes md, "caf\u00e9"
+    assert_includes md, "J\u00f3zsef"
+  end
+
+  def test_missing_header_fields_warn_and_default
+    File.write(File.join(@vdir, 'findings', 'F010.md'),
+               "---\nid: F010\ntitle: Bare\npost: POST\n---\nPost me.\n")
+    File.write(File.join(@vdir, 'findings', 'F011.md'), "---\nid: F011\ntitle: NoPost\n---\nx\n")
+    warnings, data, md = build
+    assert_includes warnings, 'F010: missing state, using open'
+    assert_includes warnings, 'F010: missing first_seen, using 2'
+    assert_includes warnings, 'F011: missing post, using FYI'
+    assert_includes md, '### 3. Bare (new, from the hunk)'
+    assert_includes md, 'Post me.'
+    f = data['findings'].find { |x| x['id'] == 'F011' }
+    assert_equal %w[open FYI code], f.values_at('state', 'post', 'kind')
+  end
+
+  def test_carried_reading_before_new_repro_and_posted_not_carried
+    only
+    finding('F010', first_seen: 2, verified: 'repro', repro: 'tests/F010.sh')
+    finding('F011', first_seen: 1, verified: 'reading')
+    finding('F012', first_seen: 1, verified: 'reading', list: 'posted')
+    _, _, md = build
+    assert_equal ['Title F011', 'Title F010', 'Title F012'], titles(md)
+    assert_includes md, '### 1. Title F011 (new, from the hunk, unposted since v1)'
+    assert_includes md, '### 3. Title F012 (new, from the hunk) '
+  end
+
+  def test_numeric_id_order_singular_and_blank_post
+    only
+    finding('F999', body: "## Post\n\n\n## Other\nz\n")
+    finding('F1000', body: "# Heading\n\nFallback para.\n")
+    _, _, md = build
+    assert_equal ['Title F999', 'Title F1000'], titles(md)
+    assert_includes md, 'yes, 2 points'
+    assert_includes md, 'Fallback para.'
+    refute_includes md, '# Heading'
+    only('F999')
+    assert_includes build[2], 'yes, 1 point'
+  end
+
+  def test_warnings_for_assessment_and_optional
+    File.write(File.join(@vdir, 'assessment.md'), "**Post:** optional +1 (clean)\n**Readiness:** r\n\ntext\n")
+    warnings, _, md = build
+    assert(warnings.any? { |w| w.include?('fewer than 3') })
+    assert(warnings.any? { |w| w.include?('optional +1') })
+    assert_includes md, '**Post:** optional +1 (clean)'
+  end
+
+  def test_participants_default_to_claude
+    File.write(File.join(@vdir, 'usage.json'), JSON.generate('phases' => [{ 'phase' => 'r', 'status' => 'ok' }]))
+    only('F001')
+    _, data, = build
+    assert_equal ['claude'], data['credits'].keys
   end
 end
