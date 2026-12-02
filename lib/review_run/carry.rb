@@ -77,15 +77,23 @@ module ReviewRun
       if h['kind'] == 'design'
         res['kind'] = 'design'
       elsif h['repro']
-        script = File.join(outdir_abs, h['repro'])
-        code, tail = run_repro(script, @pgbin)
+        script = File.expand_path(File.join(outdir_abs, h['repro']))
+        if script != File.join(outdir_abs, 'tests', "#{id}.sh")
+          code = 2
+          res['note'] = 'bad repro path'
+        elsif !File.exist?(script)
+          code = 2
+          res['note'] = 'no script'
+        else
+          code, tail = run_repro(script, @pgbin)
+        end
         res['repro'] = code
         history_repro = code
         if code == 2
-          res['note'] = 'no build' unless Dir.exist?(@pgbin.to_s)
+          res['note'] = 'no build' if res['note'].nil? && !Dir.exist?(@pgbin.to_s)
           res['output_tail'] = tail if tail
         end
-        if h['origin'].nil? && Dir.exist?(@pgbin.to_s) && @master_pgbin && Dir.exist?(@master_pgbin)
+        if h['origin'].nil? && !res['note'] && Dir.exist?(@pgbin.to_s) && @master_pgbin && Dir.exist?(@master_pgbin)
           m, = run_repro(script, @master_pgbin)
           res['master'] = m
           h['origin'] = 'pre-existing' if m == 1
@@ -119,43 +127,87 @@ module ReviewRun
 
     def run_repro(script, pgbin)
       return [2, nil] unless pgbin && Dir.exist?(pgbin)
-      return [2, nil] unless File.exist?(script)
 
       workdir = Dir.mktmpdir('repro')
       log = "#{workdir}.log"
-      env = { 'PGBIN' => pgbin, 'WORKDIR' => workdir, 'PGPORT' => free_port.to_s }
+      env = ENV.keys.grep(/\APG/).to_h { |k| [k, nil] }
+      env.merge!('PGBIN' => pgbin, 'WORKDIR' => workdir, 'PGPORT' => free_port.to_s)
       pid = Process.spawn(env, 'bash', script, chdir: outdir_abs, pgroup: true,
                                                %i[out err] => log)
       status = wait_with_deadline(pid)
       code = status && status.exitstatus
       code = 2 unless [0, 1].include?(code)
-      tail = code == 2 ? File.readlines(log, chomp: true, encoding: 'binary').last(20).join("\n").scrub : nil
+      tail = code == 2 ? File.read(log, encoding: 'UTF-8').scrub.lines.last(20).join.chomp : nil
       [code, tail]
     ensure
+      stop_postmasters(workdir) if workdir
       FileUtils.rm_rf(workdir) if workdir
       FileUtils.rm_f(log) if log
     end
 
+    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def group_gone?(pid)
+      Process.kill(0, -pid)
+      false
+    rescue Errno::ESRCH
+      true
+    end
+
     def wait_with_deadline(pid)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @timeout
+      deadline = now + @timeout
+      status = nil
       loop do
-        _, st = Process.wait2(pid, Process::WNOHANG)
-        return st if st
-        break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        _, status = Process.wait2(pid, Process::WNOHANG)
+        break if status || now >= deadline
 
         sleep 0.05
       end
+      timed_out = status.nil?
       kill_group(pid, 'TERM')
-      grace = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-      while Process.clock_gettime(Process::CLOCK_MONOTONIC) < grace
-        _, st = Process.wait2(pid, Process::WNOHANG)
-        return nil if st
+      if timed_out
+        grace = now + 5
+        while now < grace
+          _, status = Process.wait2(pid, Process::WNOHANG)
+          break if status
 
-        sleep 0.05
+          sleep 0.05
+        end
       end
+      grace = now + 1
+      sleep 0.05 until group_gone?(pid) || now >= grace
       kill_group(pid, 'KILL')
-      Process.wait(pid)
+      begin
+        Process.wait(pid)
+      rescue Errno::ECHILD
+        nil
+      end
+      timed_out ? nil : status
+    end
+
+    def stop_postmasters(workdir)
+      pids = Dir.glob(File.join(workdir, '**', 'postmaster.pid')).filter_map do |f|
+        File.open(f, &:gets).to_i
+      rescue SystemCallError
+        nil
+      end.select(&:positive?)
+      pids.each { |p| signal(p, 'QUIT') }
+      deadline = now + 5
+      sleep 0.05 while pids.any? { |p| alive?(p) } && now < deadline
+      pids.each { |p| signal(p, 'KILL') }
+    end
+
+    def signal(pid, sig)
+      Process.kill(sig, pid)
+    rescue SystemCallError
       nil
+    end
+
+    def alive?(pid)
+      Process.kill(0, pid)
+      File.read("/proc/#{pid}/stat")[/\) (\S)/, 1] != 'Z'
+    rescue SystemCallError
+      false
     end
 
     def kill_group(pid, sig)

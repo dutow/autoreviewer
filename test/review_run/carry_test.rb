@@ -134,7 +134,7 @@ class CarryTest < Minitest::Test
 
   def test_master_fills_origin
     finding('F001')
-    script('F001', 'if [ "$PGBIN" = ' + @master + ' ]; then exit 1; else exit 1; fi')
+    script('F001', 'if [ "$PGBIN" = ' + @master + ' ]; then exit 1; else exit 0; fi')
     r = carry.run
     assert_equal 1, r['findings']['F001']['master']
     assert_equal 'pre-existing', out_finding('F001').header['origin']
@@ -231,6 +231,75 @@ class CarryTest < Minitest::Test
     finding('F001', location: 'a.c:5-10', verified: 'reading', repro: nil)
     File.write(File.join(@prev, 'metadata.json'), JSON.dump('head_commit' => 'deadbeef'))
     assert_equal 'unknown', carry.run['findings']['F001']['location']
+  end
+
+  def gone?(pid, tries: 30)
+    tries.times do
+      alive = begin
+        Process.kill(0, pid)
+        File.read("/proc/#{pid}/stat")[/\) (\S)/, 1] != 'Z'
+      rescue SystemCallError
+        false
+      end
+      return true unless alive
+
+      sleep 0.1
+    end
+    false
+  end
+
+  def test_non_utf8_output
+    finding('F001')
+    script('F001', "printf 'bad \\xff caf\xc3\xa9\\n'; exit 2")
+    _, err = capture_io { @r = carry.run }
+    assert_equal '', err
+    assert_equal 2, @r['findings']['F001']['repro']
+    assert JSON.parse(File.read(File.join(@out, 'rerun.json')))
+  end
+
+  def test_background_process_cleaned_after_exit
+    finding('F001')
+    pidf = File.join(@ws, 'pid')
+    script('F001', "sleep 300 & echo $! > #{pidf}; exit 0")
+    assert_equal 0, carry.run['findings']['F001']['repro']
+    assert gone?(File.read(pidf).to_i), 'sleep leaked'
+  end
+
+  def test_setsid_postmaster_killed
+    finding('F001')
+    pidf = File.join(@ws, 'pid')
+    script('F001', "setsid perl -e '\$SIG{QUIT}=\"DEFAULT\"; exec \"sleep\", 300' & echo $! > #{pidf}; mkdir -p $WORKDIR/data; cp #{pidf} $WORKDIR/data/postmaster.pid; exit 1")
+    assert_equal 1, carry.run['findings']['F001']['repro']
+    assert gone?(File.read(pidf).to_i, tries: 30), 'postmaster leaked'
+  end
+
+  def test_pg_env_scrubbed
+    finding('F001')
+    seen = File.join(@ws, 'seen')
+    script('F001', "echo \"[${PGHOST-unset}]\" > #{seen}; exit 0")
+    old = ENV['PGHOST']
+    ENV['PGHOST'] = 'leak'
+    carry(master_pgbin: nil).run
+    assert_equal "[unset]\n", File.read(seen)
+  ensure
+    old ? ENV['PGHOST'] = old : ENV.delete('PGHOST')
+  end
+
+  def test_bad_repro_path
+    finding('F001', repro: '../../../../../../etc/hosts')
+    marker = File.join(@ws, 'ran')
+    script('F001', "touch #{marker}")
+    r = carry.run['findings']['F001']
+    assert_equal 2, r['repro']
+    assert_equal 'bad repro path', r['note']
+    refute File.exist?(marker)
+  end
+
+  def test_no_script
+    finding('F001')
+    r = carry.run['findings']['F001']
+    assert_equal 2, r['repro']
+    assert_equal 'no script', r['note']
   end
 
   def test_resume_no_double_history
