@@ -435,6 +435,16 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def test_credits_skip_triage_row
+    with_workspace do |fm, dir|
+      v = version_dir(dir, validated: OLD_MD, usage: usage_of(%w[triage claude], %w[review agy]))
+      fm.write_credits(v)
+      d = credits_json(v)
+      assert_equal %w[agy], d['credits'].keys
+      assert_equal %w[agy], d['findings'][1]['found_by']
+    end
+  end
+
   def test_credits_participants_zero
     with_workspace do |fm, dir|
       md = "## Confirmed Findings\n\n### Finding: a\n**Severity:** BUG\n**Found by:** claude\n"

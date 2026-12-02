@@ -304,6 +304,16 @@ class FindingsBuildTest < Minitest::Test
     assert_includes md, '**Post:** optional +1 (clean)'
   end
 
+  def test_participants_skip_triage_row
+    File.write(File.join(@vdir, 'usage.json'), JSON.generate('phases' => [
+                                                               { 'phase' => 'triage', 'agent' => 'claude', 'status' => 'ok' },
+                                                               { 'phase' => 'review', 'agent' => 'codex', 'status' => 'ok' }
+                                                             ]))
+    only('F003')
+    _, data, = build
+    assert_equal ['codex'], data['credits'].keys
+  end
+
   def test_participants_default_to_claude
     File.write(File.join(@vdir, 'usage.json'), JSON.generate('phases' => [{ 'phase' => 'r', 'status' => 'ok' }]))
     only('F001')

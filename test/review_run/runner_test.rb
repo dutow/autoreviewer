@@ -2162,6 +2162,45 @@ class RunnerTest < Minitest::Test
     assert_equal %w[review], calls.map { |c| c['phase'] }
   end
 
+  def test_triage_row_ignored_by_alternate_resume
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
+    prev_usage('claude')
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('usage.json'), JSON.generate('phases' => [
+                                                     { 'phase' => 'triage', 'agent' => 'claude', 'status' => 'ok',
+                                                       'model' => 'haiku', 'cost_usd' => 0.1, 'duration_ms' => 1 }
+                                                   ]))
+    assert run_topic, output
+    assert_equal %w[codex] * 3, agents_of(calls)
+  end
+
+  def test_triage_error_after_call_logs_usage
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan('commits' => { 'text' => '{"class": "minor", "reason": "r", "changed_files": []}',
+                               'files' => { outdir('triage.json', 'x') => '' } })
+    assert run_topic, output
+    assert_equal %w[commits review], calls.map { |c| c['phase'] }
+    assert_includes output, 'WARNING: triage: Errno::EISDIR'
+    row = usage['phases'].first
+    assert_equal %w[triage claude failed], row.values_at('phase', 'agent', 'status')
+    assert_equal 0.5, row['cost_usd']
+    assert_equal %w[triage failed], usage_log.first.values_at('phase', 'status')
+  end
+
+  def test_triage_identical_all_mode
+    triage_setup
+    File.write(File.join(@ws, 'p', 'project.yaml'),
+               YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => 'all' },
+                         'build' => { 'default_config' => 'c' }))
+    git('commit', '-q', '-am', 'all')
+    assert run_topic, output
+    assert_empty calls
+    assert_equal [['discovery-codex', 'codex', 'skipped', 'identical to v1'],
+                  ['discovery-agy', 'agy', 'skipped', 'identical to v1'],
+                  ['review', 'claude', 'skipped', 'identical to v1']], usage_rows('reason')
+    assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
+  end
+
   def test_format1_no_triage
     prev_usage(nil)
     FileUtils.mkdir_p(File.join(@ws, 'p', 'findings', 't1', 'v1', 'findings'))

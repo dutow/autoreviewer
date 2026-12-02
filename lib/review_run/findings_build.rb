@@ -114,7 +114,7 @@ module ReviewRun
 
     def participants
       phases = JSON.parse(read_text(File.join(@vdir, 'usage.json')))['phases']
-      ok = Array(phases).select { |p| p.is_a?(Hash) && p['status'] == 'ok' }
+      ok = Array(phases).select { |p| p.is_a?(Hash) && p['status'] == 'ok' && p['phase'] != 'triage' }
       ok.map { |p| Credits::AGENTS.include?(p['agent']) ? p['agent'] : 'claude' }
     rescue SystemCallError, JSON::ParserError
       []

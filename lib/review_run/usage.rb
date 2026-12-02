@@ -5,6 +5,8 @@ require 'time'
 module ReviewRun
   class Usage
     TOKEN_KEYS = %w[input output cache_read cache_write].freeze
+    # runner pre-pass, not a review agent
+    TRIAGE = 'triage'.freeze
 
     # HEAD before the first try of a discovery not done yet
     attr_accessor :discovery_base
@@ -27,7 +29,7 @@ module ReviewRun
 
     def self.review_agent(path)
       phases = JSON.parse(File.read(path)).fetch('phases')
-      last = phases.reverse_each.find { |p| p.is_a?(Hash) && p['status'] == 'ok' }
+      last = phases.reverse_each.find { |p| p.is_a?(Hash) && p['status'] == 'ok' && p['phase'] != TRIAGE }
       last && (last['agent'] || 'claude')
     rescue JSON::ParserError, TypeError, NoMethodError, KeyError, SystemCallError
       nil
@@ -78,7 +80,7 @@ module ReviewRun
     end
 
     def last_agent(phase = nil)
-      e = @phases.reverse_each.find { |p| phase.nil? || p['phase'] == phase }
+      e = @phases.reverse_each.find { |p| phase.nil? ? p['phase'] != TRIAGE : p['phase'] == phase }
       e && (e['agent'] || 'claude')
     end
 

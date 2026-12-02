@@ -142,7 +142,9 @@ class FindingsMetadata
   # [review agent, discovery agents, agents with an ok session]; reviews without agents ran on claude
   def agents_from_usage(path)
     phases = read_json(path)['phases']
-    ok = (phases.is_a?(Array) ? phases : []).select { |p| p.is_a?(Hash) && p['status'] == 'ok' }
+    ok = (phases.is_a?(Array) ? phases : []).select do |p|
+      p.is_a?(Hash) && p['status'] == 'ok' && p['phase'] != 'triage'
+    end
     agent = ->(p) { AGENTS.include?(p['agent']) ? p['agent'] : 'claude' }
     disc, rest = ok.partition { |p| p['phase'].to_s.start_with?('discovery') }
     review = rest.last ? agent.call(rest.last) : 'claude'

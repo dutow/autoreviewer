@@ -215,6 +215,18 @@ class UsageTest < Minitest::Test
     end
   end
 
+  def test_last_agent_and_review_agent_skip_triage
+    with_path do |path|
+      File.write(path, JSON.generate('phases' => [{ 'phase' => 'triage', 'agent' => 'claude', 'status' => 'ok' }]))
+      assert_nil new_usage(path).last_agent
+      assert_nil ReviewRun::Usage.review_agent(path)
+      File.write(path, JSON.generate('phases' => [{ 'phase' => 'a', 'agent' => 'codex', 'status' => 'ok' },
+                                                  { 'phase' => 'triage', 'agent' => 'claude', 'status' => 'ok' }]))
+      assert_equal 'codex', new_usage(path).last_agent
+      assert_equal 'codex', ReviewRun::Usage.review_agent(path)
+    end
+  end
+
   def test_last_agent_old_entry_defaults_to_claude
     with_path do |path|
       File.write(path, JSON.generate('phases' => [{ 'phase' => 'a', 'status' => 'ok' }]))

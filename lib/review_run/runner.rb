@@ -44,7 +44,8 @@ module ReviewRun
     # agent: the one running now, phases run on it; a usage limit may switch it
     # refused: agents whose provider refused this review's content
     Review = Struct.new(:project, :topic, :version, :route, :yaml, :manifest, :phases,
-                        :outdir, :prev_dir, :window, :agents, :agent, :refused, :format, keyword_init: true)
+                        :outdir, :prev_dir, :window, :agents, :agent, :refused, :format, :triage,
+                        keyword_init: true)
     CommitPhase = Struct.new(:name, :model, :effort)
 
     # agent: force one agent for every run, no switching
@@ -182,7 +183,8 @@ module ReviewRun
       Review.new(project: project, topic: topic, version: version, route: route, yaml: yaml,
                  manifest: manifest, phases: manifest.route(route), format: manifest.route(route).first&.format,
                  outdir: File.join(project, 'findings', topic, "v#{version}"), window: "#{project}-#{topic}",
-                 prev_dir: prev && File.join(project, prev), agents: agents, refused: [])
+                 prev_dir: prev && File.join(project, prev), agents: agents, refused: [],
+                 triage: config.dig('review', 'triage') != false)
     end
 
     def format2?(rv)
@@ -210,7 +212,7 @@ module ReviewRun
 
     # false: triage.json not committed; nil: no triage, also for a review begun without one
     def run_triage(rv, usage)
-      return nil if rv.prev_dir.nil? || (YAML.safe_load_file(rv.yaml) || {}).dig('review', 'triage') == false
+      return nil if rv.prev_dir.nil? || !rv.triage
 
       started = @clock.call
       log = File.join(@state_dir, 'logs', "#{rv.window}-v#{rv.version}", '00-triage.jsonl')
@@ -219,8 +221,14 @@ module ReviewRun
                           paused: -> { @pauses['claude'].active?(@clock.call) }, log: log, out: @out)
       return nil if !triage.done? && rv.phases.any? { |p| usage.last_status(p.name) }
 
-      data = triage.run
-      log_triage(rv, usage, data, triage.result, started) if triage.result
+      begin
+        data = triage.run
+      rescue StandardError => e
+        say "WARNING: triage: #{e.class}: #{e.message}, full review"
+        error = "#{e.class}: #{e.message}"
+      end
+      log_triage(rv, usage, error || data&.dig('fallback'), triage.result, started) if triage.result
+      return nil if error
       return data if commit([File.join(rv.outdir, 'triage.json')], "review(#{rv.topic}): triage (runner)")
 
       fail_review(rv.project, rv.topic, "could not commit #{File.join(rv.outdir, 'triage.json')}")
@@ -229,14 +237,15 @@ module ReviewRun
       nil
     end
 
-    def log_triage(rv, usage, data, result, started)
-      phase = CommitPhase.new('triage', Triage::MODEL, nil)
-      if data&.dig('fallback')
+    # failure: why triage fell back to a full review, nil when it classified
+    def log_triage(rv, usage, failure, result, started)
+      phase = CommitPhase.new(Usage::TRIAGE, Triage::MODEL, nil)
+      if failure
         log_usage(rv, phase, 'failed', result, agent: 'claude', model: Triage::MODEL)
-        usage.fail(phase: 'triage', reason: data['fallback'], result: result, started_at: started, agent: 'claude')
+        usage.fail(phase: phase.name, reason: failure, result: result, started_at: started, agent: 'claude')
       else
         log_usage(rv, phase, 'ok', result, agent: 'claude', model: Triage::MODEL)
-        usage.add(phase: 'triage', model: Triage::MODEL, result: result, started_at: started, agent: 'claude')
+        usage.add(phase: phase.name, model: Triage::MODEL, result: result, started_at: started, agent: 'claude')
       end
       usage.write
     end
