@@ -15,6 +15,7 @@ require_relative 'agy_session'
 require_relative 'pause'
 require_relative 'agents'
 require_relative 'carry'
+require_relative 'triage'
 
 module ReviewRun
   class RunError < StandardError; end
@@ -87,6 +88,10 @@ module ReviewRun
       say "=== review #{project}/#{topic} v#{rv.version}, route #{rv.route}, #{rv.phases.size} phases, " \
           "#{agent_desc(rv)}"
       return false if format2?(rv) && !run_carry(rv)
+
+      triage = run_triage(rv, usage) if format2?(rv)
+      return false if triage == false
+      return run_identical(rv, usage, triage['previous']) if triage&.dig('class') == 'identical'
 
       rv.phases.each_with_index do |phase, idx|
         if (why = skip_reason(rv, phase, outdir_abs, usage))
@@ -203,6 +208,78 @@ module ReviewRun
       fail_review(rv.project, rv.topic, "carry: #{e.class}: #{e.message}")
     end
 
+    # false: triage.json not committed; nil: no triage, also for a review begun without one
+    def run_triage(rv, usage)
+      return nil if rv.prev_dir.nil? || (YAML.safe_load_file(rv.yaml) || {}).dig('review', 'triage') == false
+
+      started = @clock.call
+      log = File.join(@state_dir, 'logs', "#{rv.window}-v#{rv.version}", '00-triage.jsonl')
+      triage = Triage.new(workspace_dir: @workspace_dir, project: rv.project, topic: rv.topic, version: rv.version,
+                          outdir: rv.outdir, prev_dir: rv.prev_dir, session: @sessions['claude'],
+                          paused: -> { @pauses['claude'].active?(@clock.call) }, log: log, out: @out)
+      return nil if !triage.done? && rv.phases.any? { |p| usage.last_status(p.name) }
+
+      data = triage.run
+      log_triage(rv, usage, data, triage.result, started) if triage.result
+      return data if commit([File.join(rv.outdir, 'triage.json')], "review(#{rv.topic}): triage (runner)")
+
+      fail_review(rv.project, rv.topic, "could not commit #{File.join(rv.outdir, 'triage.json')}")
+    rescue StandardError => e
+      say "WARNING: triage: #{e.class}: #{e.message}, full review"
+      nil
+    end
+
+    def log_triage(rv, usage, data, result, started)
+      phase = CommitPhase.new('triage', Triage::MODEL, nil)
+      if data&.dig('fallback')
+        log_usage(rv, phase, 'failed', result, agent: 'claude', model: Triage::MODEL)
+        usage.fail(phase: 'triage', reason: data['fallback'], result: result, started_at: started, agent: 'claude')
+      else
+        log_usage(rv, phase, 'ok', result, agent: 'claude', model: Triage::MODEL)
+        usage.add(phase: 'triage', model: Triage::MODEL, result: result, started_at: started, agent: 'claude')
+      end
+      usage.write
+    end
+
+    # rebase only: previous assessment and checks, no agent
+    def run_identical(rv, usage, prev)
+      src = File.join(@workspace_dir, rv.prev_dir)
+      dst = File.join(@workspace_dir, rv.outdir)
+      say "triage: identical to v#{prev}, no agent"
+      unless File.exist?(File.join(dst, 'assessment.md')) || !File.file?(File.join(src, 'assessment.md'))
+        File.write(File.join(dst, 'assessment.md'),
+                   identical_assessment(File.read(File.join(src, 'assessment.md')), prev))
+      end
+      checks = File.join(src, '02-checks.md')
+      FileUtils.cp(checks, dst) if File.file?(checks) && !File.exist?(File.join(dst, '02-checks.md'))
+      paths = %w[assessment.md 02-checks.md].map { |f| File.join(rv.outdir, f) }
+      unless commit(paths, "review(#{rv.topic}): identical to v#{prev} (runner)")
+        return fail_review(rv.project, rv.topic, "could not commit #{paths.join(', ')}")
+      end
+
+      rv.phases.each do |phase|
+        next if usage.last_status(phase.name) == 'skipped'
+
+        usage.skip(phase: phase.name, agent: discovery_agent(rv, phase) || rv.agent,
+                   reason: "identical to v#{prev}", started_at: @clock.call)
+      end
+      usage.write
+      finish(rv, usage)
+    end
+
+    # note after the first 4 non-empty lines (the header)
+    def identical_assessment(text, prev)
+      lines = text.lines
+      seen = 0
+      at = lines.index { |l| (seen += 1 unless l.strip.empty?) == 4 }
+      note = "Unchanged since v#{prev} (rebase only); findings carried, reproducers rerun.\n"
+      return "#{text.chomp}\n\n#{note}" unless at
+
+      lines[at] = "#{lines[at].chomp}\n"
+      lines.insert(at + 1, "\n", note)
+      lines.join
+    end
+
     def pick_agent(rv, usage)
       return @forced if @forced
 
@@ -211,9 +288,26 @@ module ReviewRun
       return rv.agents.primary unless mode == 'alternate'
 
       now = @clock.call
-      prev = rv.prev_dir && (Usage.review_agent(File.join(@workspace_dir, rv.prev_dir, 'usage.json')) || 'claude')
+      prev = rv.prev_dir && (previous_agent(rv.prev_dir) || 'claude')
       Agents.pick_alternate(topic: rv.topic, current: usage&.last_agent, previous: prev, pool: rv.agents.pool,
                             paused: ->(a) { @pauses[a].active?(now) })
+    end
+
+    # agent of the last review that ran one; identical versions ran none
+    def previous_agent(dir)
+      loop do
+        agent = Usage.review_agent(File.join(@workspace_dir, dir, 'usage.json'))
+        return agent if agent
+
+        t = JSON.parse(File.read(File.join(@workspace_dir, dir, 'triage.json')))
+        prev = t['previous']
+        cur = File.basename(dir)[/\Av(\d+)\z/, 1]&.to_i
+        return nil unless t['class'] == 'identical' && prev.is_a?(Integer) && cur && prev < cur
+
+        dir = File.join(File.dirname(dir), "v#{prev}")
+      end
+    rescue SystemCallError, JSON::ParserError, NoMethodError, TypeError
+      nil
     end
 
     def agent_desc(rv)
@@ -741,12 +835,11 @@ module ReviewRun
       say "WARNING: #{name}: #{e.message}"
     end
 
-    def log_usage(rv, phase, status, result)
+    def log_usage(rv, phase, status, result, agent: rv.agent, model: rv.agents.model(agent, phase))
       Usage.append_log(File.join(@state_dir, 'usage.log'), {
                          'time' => @clock.call.iso8601, 'project' => rv.project, 'topic' => rv.topic,
-                         'version' => rv.version, 'route' => rv.route, 'phase' => phase.name, 'agent' => rv.agent,
-                         'model' => rv.agents.model(rv.agent, phase), 'status' => status,
-                         'cost_usd' => Usage.cost(result, rv.agent),
+                         'version' => rv.version, 'route' => rv.route, 'phase' => phase.name, 'agent' => agent,
+                         'model' => model, 'status' => status, 'cost_usd' => Usage.cost(result, agent),
                          'tokens' => result&.tokens || Usage::TOKEN_KEYS.to_h { |k| [k, 0] }
                        })
     end

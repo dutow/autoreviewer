@@ -2025,4 +2025,166 @@ class RunnerTest < Minitest::Test
     refute File.exist?(outdir('05-summary.md'))
     refute File.exist?(outdir('rerun.json'))
   end
+
+  NOTE_V1 = 'Unchanged since v1 (rebase only); findings carried, reproducers rerun.'.freeze
+  ASSESSMENT = "**Post:** nothing to post\n**Idea verdict:** ENDORSED\n**Design verdict:** SOUND\n" \
+               "**Readiness:** ready\n\nLooks fine.\n".freeze
+
+  def rgit(*args)
+    out, st = Open3.capture2e('git', '-C', File.join(@ws, 'p', 'review', 't1'), *args)
+    raise "git #{args.join(' ')}: #{out}" unless st.success?
+
+    out.strip
+  end
+
+  def rcommit(file, body, msg)
+    File.write(File.join(@ws, 'p', 'review', 't1', file), body)
+    rgit('add', file)
+    rgit('commit', '-q', '-m', msg)
+    rgit('rev-parse', 'HEAD')
+  end
+
+  # v1 series on base1, v2 on base2: rebased, or with patch p2 changed
+  def review_series(changed: false)
+    rgit('init', '-q', '-b', 'main')
+    rgit('config', 'user.email', 'test@example.com')
+    rgit('config', 'user.name', 'test')
+    rgit('config', 'commit.gpgsign', 'false')
+    old_base = rcommit('base.txt', "one\n", 'base1')
+    rcommit('p1.txt', "p1\n", 'patch p1')
+    old_head = rcommit('p2.txt', "p2\n", 'patch p2')
+    rgit('checkout', '-q', '-b', 'new', old_base)
+    new_base = rcommit('base.txt', "one\ntwo\n", 'base2')
+    rgit('cherry-pick', changed ? "#{old_base}..#{old_head}~1" : "#{old_base}..#{old_head}")
+    rcommit('p2.txt', "p2\nmore\n", 'patch p2') if changed
+    File.write(File.join(@ws, 'p', 'review', 't1', 'metadata.json'),
+               JSON.generate('version' => 2, 'base_commit' => new_base, 'head_commit' => rgit('rev-parse', 'HEAD')))
+    prev = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    FileUtils.mkdir_p(prev)
+    File.write(File.join(prev, 'metadata.json'), JSON.generate('base_commit' => old_base, 'head_commit' => old_head))
+    git('add', '-A', '--', 'p/findings')
+    git('commit', '-q', '--allow-empty', '-m', 'prev series')
+  end
+
+  def triage_setup(changed: false, agent: 'both')
+    format2_setup(agent: agent)
+    prev = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    File.write(File.join(prev, 'assessment.md'), ASSESSMENT)
+    File.write(File.join(prev, '02-checks.md'), "## What was checked\n\nall\n")
+    review_series(changed: changed)
+  end
+
+  def triage_plan(steps = {})
+    format2_plan({ 'commits' => { 'text' => '{"class": "minor", "reason": "small", "changed_files": ["p2.txt"]}' } }
+                 .merge(steps))
+  end
+
+  def test_triage_identical_skips_agents
+    triage_setup
+    assert run_topic, output
+    assert_empty calls
+    assert_equal 'identical', JSON.parse(File.read(outdir('triage.json')))['class']
+    assert_equal [['discovery-codex', 'codex', 'skipped', 'identical to v1'],
+                  ['review', 'claude', 'skipped', 'identical to v1']], usage_rows('reason')
+    assert_equal "**Post:** nothing to post\n**Idea verdict:** ENDORSED\n**Design verdict:** SOUND\n" \
+                 "**Readiness:** ready\n\n#{NOTE_V1}\n\nLooks fine.\n", File.read(outdir('assessment.md'))
+    assert_equal "## What was checked\n\nall\n", File.read(outdir('02-checks.md'))
+    assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
+    %w[triage.json assessment.md 02-checks.md usage.json].each do |f|
+      assert_equal "#{OUT_REL}/#{f}", git('ls-files', "#{OUT_REL}/#{f}").strip
+    end
+    assert_equal 1, carry_commits
+    assert_equal '', dirty('p/findings')
+
+    assert run_topic, output
+    assert_empty calls
+    assert_equal 2, usage['phases'].size
+  end
+
+  def test_triage_changed_runs_agents_and_logs_usage
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan
+    assert run_topic, output
+    assert_equal %w[commits review], calls.map { |c| c['phase'] }
+    argv = calls.first['argv']
+    assert_equal 'haiku', argv[argv.index('--model') + 1]
+    data = JSON.parse(File.read(outdir('triage.json')))
+    assert_equal %w[minor haiku], data.values_at('class', 'model')
+    assert_equal [%w[triage claude ok haiku], %w[review claude ok opus]], usage_rows('model')
+    row = usage_log.first
+    assert_equal %w[triage claude haiku ok], row.values_at('phase', 'agent', 'model', 'status')
+    assert_equal "#{OUT_REL}/triage.json", git('ls-files', "#{OUT_REL}/triage.json").strip
+    assert_includes git('log', '--format=%s', '--', "#{OUT_REL}/triage.json"), 'review(t1): triage (runner)'
+  end
+
+  def test_triage_disabled
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan
+    File.write(File.join(@ws, 'p', 'project.yaml'),
+               YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => 'claude',
+                                                      'triage' => false }))
+    git('commit', '-q', '-am', 'no triage')
+    assert run_topic, output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def test_triage_resume_no_second_call
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan('review' => { 'write' => ['assessment.md'], 'exit' => 1 })
+    refute run_topic
+    triage_plan
+    assert run_topic, output
+    assert_equal %w[commits review review], calls.map { |c| c['phase'] }
+    assert_equal 1, git('log', '--format=%s').lines.count { |l| l.strip == 'review(t1): triage (runner)' }
+    assert_equal 1, usage['phases'].count { |p| p['phase'] == 'triage' }
+  end
+
+  def test_triage_fallback_runs_full_review
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan('commits' => { 'text' => 'no json here' })
+    assert run_topic, output
+    assert_equal %w[commits review], calls.map { |c| c['phase'] }
+    data = JSON.parse(File.read(outdir('triage.json')))
+    assert_equal ['redesign', 'unparseable output'], data.values_at('class', 'fallback')
+    assert_equal [%w[triage claude failed], %w[review claude ok]], usage_rows
+    assert_equal 'failed', usage_log.first['status']
+  end
+
+  def test_triage_not_started_mid_review
+    triage_setup
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('usage.json'), JSON.generate('phases' => [
+                                                     { 'phase' => 'discovery-codex', 'agent' => 'codex', 'status' => 'ok' }
+                                                   ]))
+    assert run_topic, output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def test_format1_no_triage
+    prev_usage(nil)
+    FileUtils.mkdir_p(File.join(@ws, 'p', 'findings', 't1', 'v1', 'findings'))
+    review_series
+    assert run_topic, output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal %w[a b c], calls.map { |c| c['phase'] }
+  end
+
+  def test_triage_identical_previous_keeps_rotation
+    project_yaml('agent' => 'alternate', 'agents' => %w[claude codex])
+    v0 = File.join(@ws, 'p', 'findings', 't1', 'v0')
+    v1 = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    FileUtils.mkdir_p([v0, v1])
+    [v0, v1].each { |d| File.write(File.join(d, '05-summary.md'), "x\n") }
+    File.write(File.join(v0, 'usage.json'),
+               JSON.generate('phases' => [{ 'phase' => 'review', 'agent' => 'codex', 'status' => 'ok' }]))
+    File.write(File.join(v1, 'usage.json'),
+               JSON.generate('phases' => [{ 'phase' => 'review', 'agent' => 'claude', 'status' => 'skipped' }]))
+    File.write(File.join(v1, 'triage.json'), JSON.generate('class' => 'identical', 'previous' => 0))
+    git('add', '-A', '--', 'p/findings')
+    git('commit', '-q', '-m', 'prev')
+    assert run_topic, output
+    assert_equal %w[claude] * 3, agents_of(calls)
+  end
 end
