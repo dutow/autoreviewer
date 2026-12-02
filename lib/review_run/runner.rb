@@ -183,19 +183,19 @@ module ReviewRun
       rv.format == 2
     end
 
-    # carried findings of the previous version, committed before any agent runs
+    # carried findings of the previous version, committed before any agent runs;
+    # also commits what an earlier run carried but did not commit
     def run_carry(rv)
       config = YAML.safe_load_file(rv.yaml) || {}
       cfg = config.dig('build', 'default_config')
-      bin = ->(t) { cfg ? File.join(@workspace_dir, rv.project, 'builds', t, cfg, 'install', 'bin') : File::NULL }
+      bin = ->(t) { File.join(@workspace_dir, rv.project, 'builds', t, cfg || 'no-default-config', 'install', 'bin') }
       carry = Carry.new(workspace_dir: @workspace_dir, project: rv.project, topic: rv.topic, version: rv.version,
                         outdir: rv.outdir, prev_dir: rv.prev_dir, pgbin: bin.call(rv.topic),
                         master_pgbin: bin.call('master'), timeout: config.dig('review', 'repro_timeout') || 300,
                         out: @out)
-      return true if carry.done?
-
-      carry.run
-      return true if !carry.done? || commit([rv.outdir], "review(#{rv.topic}): carry findings (runner)")
+      carry.run unless carry.done?
+      paths = %w[rerun.json findings tests].map { |f| File.join(rv.outdir, f) }
+      return true if !carry.done? || commit(paths, "review(#{rv.topic}): carry findings (runner)")
 
       fail_review(rv.project, rv.topic, "could not commit carried findings in #{rv.outdir}")
     rescue StandardError => e

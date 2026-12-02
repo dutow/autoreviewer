@@ -1774,6 +1774,21 @@ class RunnerTest < Minitest::Test
     assert_equal 'no build', JSON.parse(File.read(outdir('rerun.json')))['findings']['F001']['note']
   end
 
+  def test_format2_commits_uncommitted_carry_on_resume
+    format2_setup
+    FileUtils.mkdir_p(outdir)
+    ReviewRun::Carry.new(workspace_dir: @ws, project: 'p', topic: 't1', version: 2, outdir: OUT_REL,
+                         prev_dir: 'p/findings/t1/v1', pgbin: nil, master_pgbin: nil, out: StringIO.new).run
+    carried = "#{OUT_REL}/findings/F001.md"
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md], 'commit' => false,
+                                        'files' => { File.join(@ws, carried) => 'edited' } })
+    refute run_topic
+    assert_equal 1, carry_commits
+    assert_includes git('log', '--format=%s', '--', "#{OUT_REL}/rerun.json"), 'carry findings (runner)'
+    assert_includes git('log', '--format=%s', '--', carried), 'carry findings (runner)'
+    assert_includes output, "discovery modified or wrote outside findings: #{carried}"
+  end
+
   def test_format2_carry_error_fails_review
     format2_setup
     FileUtils.mkdir_p(outdir('findings'))
