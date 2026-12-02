@@ -80,6 +80,14 @@ class SessionTest < Minitest::Test
     assert_equal '1', calls.first['env']['REVIEW_RUN']
   end
 
+  def test_tools_flag
+    session.run(PROMPT, model: 'haiku', effort: nil, log: @log, tools: '')
+    argv = calls.first['argv']
+    assert_equal '', argv[argv.index('--tools') + 1]
+    run_a
+    refute_includes calls.last['argv'], '--tools'
+  end
+
   def test_no_model_or_effort_flags_when_nil
     run_a(model: nil)
     refute_includes calls.first['argv'], '--model'

@@ -18,10 +18,12 @@ module ReviewRun
     end
 
     # -> [Result or nil, Process::Status, last rejected RateLimit or nil]; raises SystemCallError when claude cannot start
-    def run(prompt, model:, effort:, log:)
+    # tools: built-in tool list for --tools, '' for none
+    def run(prompt, model:, effort:, log:, tools: nil)
       cmd = [@claude_bin, '-p']
       cmd += ['--model', model] if model
       cmd += ['--effort', effort] if effort
+      cmd += ['--tools', tools] if tools
       cmd += %w[--dangerously-skip-permissions --disallowedTools AskUserQuestion
                 --output-format stream-json --verbose]
       FileUtils.mkdir_p(File.dirname(log))

@@ -19,8 +19,8 @@ class TriageTest < Minitest::Test
       @calls = []
     end
 
-    def run(prompt, model:, effort:, log:)
-      @calls << { prompt: prompt, model: model, effort: effort, log: log }
+    def run(prompt, model:, effort:, log:, tools: nil)
+      @calls << { prompt: prompt, model: model, effort: effort, log: log, tools: tools }
       raise Errno::ENOENT, 'claude' if @raises
 
       [@res, nil, nil]
@@ -137,6 +137,7 @@ class TriageTest < Minitest::Test
     c = s.calls.first
     assert_equal 'haiku', c[:model]
     assert_nil c[:effort]
+    assert_equal '', c[:tools]
     assert_equal @log, c[:log]
     assert_includes c[:prompt], 'patch p2'
     assert_includes c[:prompt], '1:  '
@@ -170,6 +171,43 @@ class TriageTest < Minitest::Test
       assert_nil data['model'], name
       assert_empty s.calls, name if name == 'paused'
     end
+  end
+
+  def rerun(findings)
+    File.write(File.join(@ws, @outdir, 'rerun.json'), JSON.generate('previous' => 1, 'findings' => findings))
+  end
+
+  def test_rerun_needing_agent_demotes_identical
+    setup_pairs(rebased_series)
+    {
+      'note' => { 'state' => 'open', 'repro' => 2, 'note' => 'no script' },
+      'changed' => { 'state' => 'open', 'repro' => 1, 'changed' => true },
+      'open gone' => { 'state' => 'open', 'repro' => 0 },
+      'regressed gone' => { 'state' => 'regressed', 'repro' => 0 },
+      'fixed back' => { 'state' => 'fixed', 'repro' => 1, 'note' => 'regressed' },
+      'fixed back no note' => { 'state' => 'fixed', 'repro' => 1 }
+    }.each do |name, res|
+      FileUtils.rm_f(File.join(@ws, @outdir, 'triage.json'))
+      rerun('F001' => { 'state' => 'open', 'repro' => 1, 'changed' => false }, 'F002' => res)
+      s = FakeSession.new
+      data = triage(s).run
+      assert_equal 'minor', data['class'], name
+      assert_match(/rerun/, data['reason'], name)
+      assert_includes data['reason'], 'F002', name
+      refute_includes data['reason'], 'F001', name
+      assert_empty s.calls, name
+    end
+  end
+
+  def test_clean_rerun_stays_identical
+    setup_pairs(rebased_series)
+    rerun('F001' => { 'state' => 'open', 'repro' => 1, 'changed' => false },
+          'F002' => { 'state' => 'fixed', 'repro' => 0, 'changed' => false },
+          'F003' => { 'state' => 'open', 'repro' => 2, 'note' => 'no build' },
+          'F004' => { 'state' => 'open', 'kind' => 'design' },
+          'F005' => { 'state' => 'open', 'repro' => nil, 'location' => 'unchanged' })
+    data = triage(FakeSession.new).run
+    assert_equal 'identical', data['class']
   end
 
   def test_old_format_previous_identical_becomes_minor

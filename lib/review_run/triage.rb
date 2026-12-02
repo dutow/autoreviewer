@@ -121,12 +121,38 @@ module ReviewRun
     end
 
     def identical_data
-      if Dir.exist?(File.join(@ws, @prev_dir, 'findings'))
-        { class: 'identical', reason: "all commits identical to v#{prev_version}", changed_files: [] }
-      else
-        { class: 'minor', reason: "patches identical but v#{prev_version} is old format (no findings to carry)",
-          changed_files: [] }
+      unless Dir.exist?(File.join(@ws, @prev_dir, 'findings'))
+        return { class: 'minor', reason: "patches identical but v#{prev_version} is old format (no findings to carry)",
+                 changed_files: [] }
       end
+      if (why = rerun_attention)
+        return { class: 'minor', reason: "patches identical to v#{prev_version} but rerun needs review: #{why}",
+                 changed_files: [] }
+      end
+      { class: 'identical', reason: "all commits identical to v#{prev_version}", changed_files: [] }
+    end
+
+    # carried findings whose reproducer rerun an agent has to look at, nil when none
+    def rerun_attention
+      findings = JSON.parse(File.read(File.join(outdir_abs, 'rerun.json')))['findings'] || {}
+      hits = findings.filter_map do |id, r|
+        why = rerun_flag(r)
+        "#{id} #{why}" if why
+      end
+      hits.join(', ') unless hits.empty?
+    rescue Errno::ENOENT
+      nil
+    rescue JSON::ParserError, NoMethodError, TypeError
+      'rerun.json unreadable'
+    end
+
+    def rerun_flag(r)
+      return 'unreadable entry' unless r.is_a?(Hash)
+      return r['note'] if r['note'] && r['note'] != 'no build'
+      return 'repro changed' if r['changed'] == true
+      return "repro 0 (#{r['state']})" if r['repro'] == 0 && %w[open regressed].include?(r['state'])
+
+      "repro 1 (#{r['state']})" if r['repro'] == 1 && r['state'] == 'fixed'
     end
 
     def fallback(reason)
@@ -136,7 +162,7 @@ module ReviewRun
     def model_data(old, new, range_diff)
       return fallback('claude paused') if @paused.call
 
-      @result, = @session.run(prompt(old, new, range_diff), model: MODEL, effort: nil, log: @log)
+      @result, = @session.run(prompt(old, new, range_diff), model: MODEL, effort: nil, log: @log, tools: '')
       return fallback('session error') if @result.nil? || @result.is_error
       return fallback('limit hit') if @result.limit_hit?
 

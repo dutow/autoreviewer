@@ -2108,6 +2108,8 @@ class RunnerTest < Minitest::Test
     assert_equal %w[commits review], calls.map { |c| c['phase'] }
     argv = calls.first['argv']
     assert_equal 'haiku', argv[argv.index('--model') + 1]
+    assert_equal '', argv[argv.index('--tools') + 1]
+    refute_includes calls.last['argv'], '--tools'
     data = JSON.parse(File.read(outdir('triage.json')))
     assert_equal %w[minor haiku], data.values_at('class', 'model')
     assert_equal [%w[triage claude ok haiku], %w[review claude ok opus]], usage_rows('model')
@@ -2225,5 +2227,89 @@ class RunnerTest < Minitest::Test
     git('commit', '-q', '-m', 'prev')
     assert run_topic, output
     assert_equal %w[claude] * 3, agents_of(calls)
+  end
+
+  def test_triage_identical_carries_overview_and_design
+    triage_setup
+    prev = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    File.write(File.join(prev, '00-overview.md'), "# Overview\n\nv1\n")
+    File.write(File.join(prev, '01-design-review.md'),
+               "Carried from v0, triage minor: design review not rerun.\n# Design\n\nok\n")
+    git('add', '-A', '--', 'p/findings')
+    git('commit', '-q', '-m', 'prev docs')
+    assert run_topic, output
+    assert_empty calls
+    assert_equal "# Overview\n\nv1\n", File.read(outdir('00-overview.md'))
+    assert_equal "Carried from v1, triage identical: design review not rerun.\n# Design\n\nok\n",
+                 File.read(outdir('01-design-review.md'))
+    %w[00-overview.md 01-design-review.md].each do |f|
+      assert_equal "#{OUT_REL}/#{f}", git('ls-files', "#{OUT_REL}/#{f}").strip
+    end
+    assert_equal '', dirty('p/findings')
+  end
+
+  def test_triage_identical_chained_one_note
+    triage_setup
+    prev = File.join(@ws, 'p', 'findings', 't1', 'v1')
+    File.write(File.join(prev, 'assessment.md'),
+               "**Post:** nothing to post\n**Idea verdict:** ENDORSED\n**Design verdict:** SOUND\n" \
+               "**Readiness:** ready\n\nUnchanged since v0 (rebase only); findings carried, reproducers rerun.\n" \
+               "\nLooks fine.\n")
+    git('add', '-A', '--', 'p/findings')
+    git('commit', '-q', '-m', 'chained')
+    assert run_topic, output
+    assert_equal "**Post:** nothing to post\n**Idea verdict:** ENDORSED\n**Design verdict:** SOUND\n" \
+                 "**Readiness:** ready\n\n#{NOTE_V1}\n\nLooks fine.\n", File.read(outdir('assessment.md'))
+  end
+
+  def test_triage_identical_rerun_needing_agent_runs_review
+    triage_setup(agent: 'claude')
+    File.write(File.join(@ws, 'p', 'findings', 't1', 'v1', 'tests', 'F001.sh'), "exit 0\n")
+    git('commit', '-q', '-am', 'repro gone')
+    assert run_topic, output
+    data = JSON.parse(File.read(outdir('triage.json')))
+    assert_equal 'minor', data['class']
+    assert_includes data['reason'], 'F001'
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def test_replay_skips_triage
+    triage_setup(agent: 'claude')
+    assert run_topic(replay: true), output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def test_triage_disabled_removes_stale_triage
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('triage.json'), JSON.generate('class' => 'minor', 'previous' => 1))
+    git('add', '--', "#{OUT_REL}/triage.json")
+    project_yaml_triage_off
+    assert_equal "#{OUT_REL}/triage.json", git('ls-files', "#{OUT_REL}/triage.json").strip
+    assert run_topic, output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal '', git('ls-files', "#{OUT_REL}/triage.json")
+    assert_equal '', dirty('p/findings')
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def test_triage_disabled_removes_untracked_triage
+    triage_setup(changed: true, agent: 'claude')
+    triage_plan
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('triage.json'), JSON.generate('class' => 'minor', 'previous' => 1))
+    project_yaml_triage_off
+    assert run_topic, output
+    refute File.exist?(outdir('triage.json'))
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+  end
+
+  def project_yaml_triage_off
+    File.write(File.join(@ws, 'p', 'project.yaml'),
+               YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => 'claude',
+                                                      'triage' => false }))
+    git('commit', '-q', '-am', 'no triage')
   end
 end

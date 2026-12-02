@@ -40,6 +40,7 @@ module ReviewRun
     DISCOVERY_REFUSED = 'refused'.freeze
     # what a format-2 discovery may add, relative to the outdir
     DISCOVERY_ADDS = %r{\A(?:findings/F\d+\.md|tests/F\d+(?:\.sh|/.+)|discussion\.txt|patches/.+|00-overview\.md)\z}
+    IDENTICAL_FILES = %w[assessment.md 02-checks.md 00-overview.md 01-design-review.md].freeze
 
     # agent: the one running now, phases run on it; a usage limit may switch it
     # refused: agents whose provider refused this review's content
@@ -211,8 +212,10 @@ module ReviewRun
     end
 
     # false: triage.json not committed; nil: no triage, also for a review begun without one
+    # replay: full review, comparable to the original
     def run_triage(rv, usage)
-      return nil if rv.prev_dir.nil? || !rv.triage
+      return drop_triage(rv) if !rv.triage || @replay
+      return nil if rv.prev_dir.nil?
 
       started = @clock.call
       log = File.join(@state_dir, 'logs', "#{rv.window}-v#{rv.version}", '00-triage.jsonl')
@@ -237,6 +240,21 @@ module ReviewRun
       nil
     end
 
+    # a triage.json left from a run with triage on would scope this review
+    def drop_triage(rv)
+      rel = File.join(rv.outdir, 'triage.json')
+      return nil unless File.exist?(File.join(@workspace_dir, rel))
+
+      say "triage off, removing #{rel}"
+      FileUtils.rm_f(File.join(@workspace_dir, rel))
+      tracked, out = git('ls-files', '--', rel)
+      return nil if tracked && out.strip.empty?
+      return nil if git('rm', '-q', '--cached', '--', rel).first &&
+                    git('commit', '-q', '-m', "review(#{rv.topic}): drop triage (runner)", '--', rel).first
+
+      fail_review(rv.project, rv.topic, "could not commit removal of #{rel}")
+    end
+
     # failure: why triage fell back to a full review, nil when it classified
     def log_triage(rv, usage, failure, result, started)
       phase = CommitPhase.new(Usage::TRIAGE, Triage::MODEL, nil)
@@ -250,7 +268,7 @@ module ReviewRun
       usage.write
     end
 
-    # rebase only: previous assessment and checks, no agent
+    # rebase only: previous review files carried, no agent
     def run_identical(rv, usage, prev)
       src = File.join(@workspace_dir, rv.prev_dir)
       dst = File.join(@workspace_dir, rv.outdir)
@@ -259,9 +277,14 @@ module ReviewRun
         File.write(File.join(dst, 'assessment.md'),
                    identical_assessment(File.read(File.join(src, 'assessment.md')), prev))
       end
-      checks = File.join(src, '02-checks.md')
-      FileUtils.cp(checks, dst) if File.file?(checks) && !File.exist?(File.join(dst, '02-checks.md'))
-      paths = %w[assessment.md 02-checks.md].map { |f| File.join(rv.outdir, f) }
+      %w[02-checks.md 00-overview.md].each do |f|
+        FileUtils.cp(File.join(src, f), dst) if File.file?(File.join(src, f)) && !File.exist?(File.join(dst, f))
+      end
+      design = File.join(src, '01-design-review.md')
+      if File.file?(design) && !File.exist?(File.join(dst, '01-design-review.md'))
+        File.write(File.join(dst, '01-design-review.md'), carried_design(File.read(design), prev))
+      end
+      paths = IDENTICAL_FILES.map { |f| File.join(rv.outdir, f) }
       unless commit(paths, "review(#{rv.topic}): identical to v#{prev} (runner)")
         return fail_review(rv.project, rv.topic, "could not commit #{paths.join(', ')}")
       end
@@ -276,9 +299,20 @@ module ReviewRun
       finish(rv, usage)
     end
 
-    # note after the first 4 non-empty lines (the header)
+    def carried_design(text, prev)
+      lines = text.lines
+      lines.shift if lines.first&.start_with?('Carried from v')
+      "Carried from v#{prev}, triage identical: design review not rerun.\n#{lines.join}"
+    end
+
+    # note after the first 4 non-empty lines (the header), replacing an older one
     def identical_assessment(text, prev)
       lines = text.lines
+      if (old = lines.index { |l| l.start_with?('Unchanged since v') })
+        lines.delete_at(old)
+        lines.delete_at(old - 1) if old.positive? && lines[old - 1].strip.empty?
+        text = lines.join
+      end
       seen = 0
       at = lines.index { |l| (seen += 1 unless l.strip.empty?) == 4 }
       note = "Unchanged since v#{prev} (rebase only); findings carried, reproducers rerun.\n"
@@ -826,7 +860,8 @@ module ReviewRun
       paths = [meta]
       paths << File.join(rv.outdir, 'findings.json') if done
       if done && format2?(rv)
-        paths += %w[05-summary.md findings tests assessment.md 02-checks.md 06-reply-draft.md].map do |f|
+        paths += %w[05-summary.md findings tests assessment.md 02-checks.md 00-overview.md 01-design-review.md
+                    06-reply-draft.md].map do |f|
           File.join(rv.outdir, f)
         end
       end
