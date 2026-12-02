@@ -44,10 +44,11 @@ module ReviewRun
 
     def run
       return nil unless prev_version
-      return JSON.parse(File.read(triage_path)) if done?
+      existing = read_existing
+      return existing if existing
 
       old = old_pair
-      new = pair_from(File.join(outdir_abs, 'metadata.json'))
+      new = pair_from(File.join(review_dir, 'metadata.json'))
       return nil unless old && new
 
       range_diff = git('range-diff', '--no-color', "#{old[:base]}..#{old[:head]}",
@@ -74,6 +75,12 @@ module ReviewRun
     end
 
     private
+
+    def read_existing
+      JSON.parse(File.read(triage_path)) if done?
+    rescue JSON::ParserError
+      nil
+    end
 
     def outdir_abs = File.join(@ws, @outdir)
     def triage_path = File.join(outdir_abs, 'triage.json')

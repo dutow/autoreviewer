@@ -89,7 +89,7 @@ class TriageTest < Minitest::Test
 
   def setup_pairs(new_head)
     meta(@prev_dir, @old_base, @old_head)
-    meta(@outdir, @new_base, new_head)
+    meta(File.join('postgres', 'review', 't1'), @new_base, new_head)
   end
 
   def changed_series
@@ -185,7 +185,7 @@ class TriageTest < Minitest::Test
   def test_hackorum_ref_fallback
     head = rebased_series
     meta(@prev_dir, nil, nil)
-    meta(@outdir, @new_base, head)
+    meta(File.join('postgres', 'review', 't1'), @new_base, head)
     git('checkout', '-q', 'main')
     git('checkout', '-q', '-b', 'ci')
     commit('ci.yml', "ci\n", "CI\n\nHackorum-Base: #{@old_base}")
@@ -198,13 +198,33 @@ class TriageTest < Minitest::Test
   end
 
   def test_no_pair_returns_nil
-    meta(@outdir, @old_base, @old_head)
+    meta(File.join('postgres', 'review', 't1'), @old_base, @old_head)
     File.write(File.join(@ws, @prev_dir, 'metadata.json'), '{}')
     t = triage(FakeSession.new)
     assert_nil t.run
     refute File.exist?(File.join(@ws, @outdir, 'triage.json'))
     meta(@prev_dir, 'deadbeef' * 5, 'cafebabe' * 5)
     assert_nil triage(FakeSession.new).run
+  end
+
+  def test_new_pair_from_review_metadata_not_outdir
+    head = changed_series
+    setup_pairs(head)
+    meta(@outdir, @old_base, @old_head)
+    s = FakeSession.new(text: '{"class":"minor","reason":"r","changed_files":[]}')
+    data = triage(s).run
+    refute_equal 'identical', data['class']
+    assert_equal head, data['commits']['new']['head']
+    assert_equal 1, s.calls.size
+  end
+
+  def test_corrupt_triage_json_retriaged
+    setup_pairs(changed_series)
+    File.write(File.join(@ws, @outdir, 'triage.json'), '{"class": "ma')
+    s = FakeSession.new(text: '{"class":"minor","reason":"r","changed_files":[]}')
+    data = triage(s).run
+    assert_equal 'minor', data['class']
+    assert_equal 1, s.calls.size
   end
 
   def test_no_previous_returns_nil
@@ -233,7 +253,7 @@ class TriageTest < Minitest::Test
     big2 = (1..40_000).map { |i| "line #{i} #{'z' * 20}" }.join("\n") << "\n"
     h2 = commit('big.txt', big2, 'big old')
     meta(@prev_dir, base, h1)
-    meta(@outdir, base, h2)
+    meta(File.join('postgres', 'review', 't1'), base, h2)
     s = FakeSession.new(text: '{"class":"major","reason":"r","changed_files":[]}')
     triage(s).run
     prompt = s.calls.first[:prompt]
