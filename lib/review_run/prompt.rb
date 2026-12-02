@@ -13,7 +13,7 @@ module ReviewRun
                      'output directory above; another reviewer works there independently.'
 
     DISCOVERY_NOTE_V2 = 'Discovery pass: other reviewers share the output directory with you. Before anything else read ' \
-                        '`rerun.json` and every existing `findings/F*.md` in it. Run only the setup and code review steps ' \
+                        '`rerun.json` and every existing `findings/F*.md` in it. Run only the setup, scope and code review steps ' \
                         'of the instructions below, then stop. File only new findings: new `findings/F<n>.md` files and ' \
                         'their `tests/F<n>.sh` or `tests/F<n>/`. Never modify or delete existing files. Do not write the ' \
                         'overview, design review, checks, assessment, summary or reply draft.'

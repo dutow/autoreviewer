@@ -52,6 +52,12 @@ class PostgresFindingsRouteTest < Minitest::Test
     end
   end
 
+  def test_discovery_wording_mentions_scope
+    text = File.read(PROMPT)
+    assert_match(/discovery pass, follow it: run only Setup, Scope and Step 4/, text)
+    assert_includes ReviewRun::Prompt::DISCOVERY_NOTE_V2, 'scope'
+  end
+
   def test_prompt_header_keys_and_enums
     text = File.read(PROMPT)
     %w[id kind title severity post state list posted_in dismissed_by found_by first_seen location origin repro verified
