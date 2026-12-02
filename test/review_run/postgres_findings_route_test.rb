@@ -4,6 +4,7 @@ require 'fileutils'
 require 'yaml'
 require 'json'
 require 'open3'
+require 'socket'
 
 require_relative '../../lib/review_run/manifest'
 require_relative '../../lib/review_run/runner'
@@ -42,8 +43,8 @@ class PostgresFindingsRouteTest < Minitest::Test
     Dir.mktmpdir do |state|
       runner = ReviewRun::Runner.new(base_dir: BASE, workspace_dir: WS, state_dir: state, out: StringIO.new)
       text = runner.render(project: 'postgres', topic: topic, phase: 'review', route: 'findings')
-      %w[rerun.json F<n> RESULT: 02-checks.md assessment.md bin/findings-build repro-lib.sh 06-reply-draft.md
-         dismissed_by first_seen].each { |s| assert_includes text, s }
+      %w[rerun.json F<n> RESULT: 02-checks.md assessment.md ${REVIEW_BIN:?}/findings-build
+         ${REVIEW_BIN:?}/findings-metadata repro-lib.sh 06-reply-draft.md dismissed_by first_seen v*/tests/F*.sh].each { |s| assert_includes text, s }
       refute_includes text, '$OUTDIR'
       refute_includes text, '$ARGUMENTS'
       refute_includes text, '03-review-validated.md` with'
@@ -78,22 +79,38 @@ class PostgresFindingsRouteTest < Minitest::Test
     bin
   end
 
-  # sample script in a git repo laid out like the workspace, sourcing the lib with the prompt's line
-  def run_repro(body)
+  def free_port
+    s = TCPServer.new('127.0.0.1', 0)
+    s.addr[1]
+  ensure
+    s&.close
+  end
+
+  # sample script sourcing the lib with the prompt's line: in a git repo laid out like the workspace,
+  # or (draft) in a plain dir with REPRO_LIB
+  def run_repro(body, draft: false)
     bin = pgbin
-    source = File.read(PROMPT)[/^source "\$\(git .*repro-lib\.sh"$/]
+    source = File.read(PROMPT)[/^source "\$\{REPRO_LIB:-\$\(git .*repro-lib\.sh\}"$/]
     refute_nil source, 'prompt shows the source line'
     Dir.mktmpdir do |root|
-      FileUtils.mkdir_p(File.join(root, 'postgres'))
-      FileUtils.cp(LIB, File.join(root, 'postgres', 'repro-lib.sh'))
-      out = File.join(root, 'postgres', 'findings', 't1', 'v1')
-      FileUtils.mkdir_p(File.join(out, 'tests'))
-      system('git', '-C', root, 'init', '-q', exception: true)
-      script = File.join(out, 'tests', 'F001.sh')
+      env = ENV.keys.grep(/\APG|\AREPRO_LIB\z/).to_h { |k| [k, nil] }
+      if draft
+        out = File.join(root, 'draft')
+        FileUtils.mkdir_p(out)
+        script = File.join(out, 'draft.sh')
+        env['REPRO_LIB'] = LIB
+      else
+        FileUtils.mkdir_p(File.join(root, 'postgres'))
+        FileUtils.cp(LIB, File.join(root, 'postgres', 'repro-lib.sh'))
+        out = File.join(root, 'postgres', 'findings', 't1', 'v1')
+        FileUtils.mkdir_p(File.join(out, 'tests'))
+        system('git', '-C', root, 'init', '-q', exception: true)
+        script = File.join(out, 'tests', 'F001.sh')
+      end
       File.write(script, "#!/bin/bash\n#{source}\n#{body}\n")
       work = File.join(root, 'work')
       FileUtils.mkdir_p(work)
-      env = ENV.keys.grep(/\APG/).to_h { |k| [k, nil] }.merge('PGBIN' => bin, 'WORKDIR' => work, 'PGPORT' => '54999')
+      env.merge!('PGBIN' => bin, 'WORKDIR' => work, 'PGPORT' => free_port.to_s)
       output, st = Open3.capture2e(env, 'bash', script, chdir: out)
       left = Dir.glob(File.join(work, '**', 'postmaster.pid'))
       [st.exitstatus, output, left]
@@ -138,5 +155,26 @@ class PostgresFindingsRouteTest < Minitest::Test
       result OK "error raised"
     SH
     assert_equal 0, code, out
+  end
+
+  def test_repro_draft_with_repro_lib
+    code, out, = run_repro("result OK draft", draft: true)
+    assert_equal 0, code, out
+    assert_equal 'RESULT: OK draft', out.lines.last.chomp
+  end
+
+  def test_repro_env_and_nested_nodes_stopped
+    code, out, left = run_repro(<<~SH)
+      pg_init
+      pg_start
+      [ "$(psql -Atc 'select 1')" = 1 ] || result BUG "plain psql failed"
+      PGDATA=$WORKDIR/nodes/two pg_init
+      echo "port = $((PGPORT + 1))" >>"$WORKDIR/nodes/two/postgresql.conf"
+      PGDATA=$WORKDIR/nodes/two pg_start
+      [ -f "$WORKDIR/nodes/two/postmaster.pid" ] || result SKIP "second node not running"
+      result OK "two nodes"
+    SH
+    assert_equal 0, code, out
+    assert_empty left
   end
 end
