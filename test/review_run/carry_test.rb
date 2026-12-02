@@ -302,6 +302,27 @@ class CarryTest < Minitest::Test
     assert_equal 'no script', r['note']
   end
 
+  def test_bad_header_copied_not_run
+    finding('F001')
+    script('F001', 'exit 1')
+    marker = File.join(@ws, 'ran')
+    File.write(File.join(@prev, 'findings', 'F002.md'), "---\nid: 7\ntitle: t\n---\nbody\n")
+    script('F002', "touch #{marker}")
+    FileUtils.mkdir_p(File.join(@prev, 'tests', 'F002'))
+    File.write(File.join(@prev, 'tests', 'F002', 'a.sql'), 'select 1;')
+    File.write(File.join(@prev, 'findings', 'F003.md'), "no front matter\n")
+    r = carry.run['findings']
+    assert_equal 1, r['F001']['repro']
+    assert_equal({ 'note' => 'bad header: invalid id: 7' }, r['F002'])
+    assert_equal({ 'note' => 'bad header: missing front matter' }, r['F003'])
+    assert_equal "---\nid: 7\ntitle: t\n---\nbody\n", File.read(File.join(@out, 'findings', 'F002.md'))
+    assert File.exist?(File.join(@out, 'tests', 'F002.sh'))
+    assert File.exist?(File.join(@out, 'tests', 'F002', 'a.sql'))
+    assert File.exist?(File.join(@out, 'findings', 'F003.md'))
+    refute File.exist?(marker)
+    assert_includes @log.string, 'carry F002: bad header: invalid id: 7'
+  end
+
   def test_resume_no_double_history
     finding('F001')
     script('F001', 'exit 0')

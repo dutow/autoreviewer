@@ -167,6 +167,19 @@ class FindingsBuildTest < Minitest::Test
     assert_equal 3, data['post']
   end
 
+  def test_bad_id_or_first_seen_skipped
+    File.write(File.join(@vdir, 'findings', 'F008.md'), "---\nid: 7\ntitle: t\n---\nx\n")
+    File.write(File.join(@vdir, 'findings', 'F009.md'), "---\nid: F009\ntitle: t\nfirst_seen: v3\n---\nx\n")
+    FileUtils.mkdir_p(File.join(@topic_dir, 'v1', 'findings'))
+    File.write(File.join(@topic_dir, 'v1', 'findings', 'F008.md'), "---\nid: 7\ntitle: t\n---\nx\n")
+    warnings, data, md = build
+    assert_equal 2, warnings.size
+    assert_match(/F008\.md: skipped: .*id/, warnings[0])
+    assert_match(/F009\.md: skipped: .*first_seen/, warnings[1])
+    assert_equal 7, data['findings'].size
+    assert_includes md, '## History'
+  end
+
   def test_missing_assessment
     File.delete(File.join(@vdir, 'assessment.md'))
     warnings, _, md = build

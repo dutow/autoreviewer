@@ -306,6 +306,7 @@ Findings are numbered once and keep their number across versions.
 Before the session the runner carries the findings of the previous version into the new version dir, adds a history entry for the new version, and reruns each finding's reproducer on the patched build.
 Findings without a result on master get a master run too.
 Results go to `rerun.json` in the version dir.
+A finding whose header does not parse is copied as is, its script not run, with a `bad header` note in `rerun.json`.
 The pre-pass is committed before any agent runs, and is skipped on resume once `rerun.json` exists.
 The session then re-checks the carried findings against `rerun.json` and adds new ones.
 
@@ -317,7 +318,7 @@ A reproducer is `tests/F<n>.sh`, executable bash, run without an agent:
 - it is killed after `review.repro_timeout` seconds (default 300), which counts as 2;
 - the last output line is `RESULT: OK|BUG|SKIP <reason>`.
 
-`bin/findings-build` writes `findings.json` and `05-summary.md` from the finding files, `rerun.json` and the checks.
+`bin/findings-build` writes `findings.json` and `05-summary.md` from the finding files, `assessment.md` and the checks; it does not read `rerun.json`, repro results come from each finding's `history`.
 The session calls it as `"$REVIEW_BIN/findings-build"`; the runner exports `REVIEW_BIN` (the `bin/` of the autoreviewer checkout) to every session.
 By hand, set it yourself.
 

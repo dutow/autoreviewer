@@ -1901,6 +1901,47 @@ class RunnerTest < Minitest::Test
     assert_equal '', dirty(carried)
   end
 
+  def test_format2_guard_rejects_tests_for_existing_finding
+    format2_setup
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md tests/F002.sh tests/F001/a.sql],
+                                        'commit' => false })
+    refute run_topic
+    assert_includes output, "discovery modified or wrote outside findings: #{OUT_REL}/tests/F001/a.sql"
+  end
+
+  def test_format2_guard_rejects_script_for_existing_finding
+    format2_setup
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md tests/F002.sh tests/F001.sh],
+                                        'commit' => false })
+    git('rm', '-q', 'p/findings/t1/v1/tests/F001.sh')
+    git('commit', '-q', '-m', 'drop script')
+    refute run_topic
+    assert_includes output, "discovery modified or wrote outside findings: #{OUT_REL}/tests/F001.sh"
+  end
+
+  def test_format2_resume_after_crashed_discovery_keeps_base
+    format2_setup
+    carried = "#{OUT_REL}/findings/F001.md"
+    format2_plan('discovery-codex' => { 'write' => %w[findings/F002.md], 'commit' => false,
+                                        'files' => { File.join(@ws, carried) => 'edited' }, 'commit_files' => true })
+    r = runner
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      super(rv, phase, prompt, log, usage)
+      raise Interrupt
+    end
+    assert_raises(Interrupt) { capture_io { r.run_topic(project: 'p', topic: 't1') } }
+    base = usage['discovery_base']
+    assert_equal 'discovery-codex', usage['discovery_phase']
+    assert_equal base, git('log', '-1', '--format=%H', '--grep', 'carry findings (runner)').strip
+    assert_equal '', dirty(carried)
+
+    format2_plan
+    refute run_topic
+    assert_equal %w[discovery-codex discovery-codex], calls.map { |c| c['phase'] }
+    assert_includes output, "discovery modified or wrote outside findings: #{carried}"
+    assert_equal base, usage['discovery_base']
+  end
+
   def test_format2_guard_rejects_deleted_test_and_new_other_file
     format2_setup
     script = File.join(@ws, OUT_REL, 'tests', 'F001.sh')
@@ -1926,6 +1967,16 @@ class RunnerTest < Minitest::Test
     assert_equal '', dirty('p/findings')
   end
 
+  def test_format2_finish_commits_review_files
+    format2_setup(agent: 'claude', output: '05-summary.md')
+    files = %w[assessment.md 02-checks.md 06-reply-draft.md findings/F002.md tests/F002.sh tests/F002/a.sql]
+    format2_plan('review' => { 'write' => files, 'commit' => false })
+    assert run_topic, output
+    assert_equal '', dirty('p/findings')
+    last = git('show', '--name-only', '--format=', 'HEAD').lines.map(&:strip)
+    files.each { |f| assert_includes last, "#{OUT_REL}/#{f}" }
+  end
+
   def test_format2_route_phase_runs_findings_build_before_output_check
     format2_setup(agent: 'claude', output: '05-summary.md')
     format2_plan('review' => { 'write' => %w[findings/F002.md assessment.md] })
@@ -1934,6 +1985,15 @@ class RunnerTest < Minitest::Test
     assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
     assert_includes git('log', '--format=%s'), 'review(t1): review output (runner)'
     assert_equal '', dirty('p/findings')
+  end
+
+  def test_format2_route_phase_without_assessment_fails
+    format2_setup(agent: 'claude', output: '05-summary.md')
+    format2_plan('review' => { 'write' => %w[findings/F002.md] })
+    refute run_topic
+    assert_includes output, 'phase review: assessment.md missing'
+    refute File.exist?(outdir('05-summary.md'))
+    assert_equal 'failed', usage_rows.first[2]
   end
 
   def test_format2_route_phase_findings_build_failure_warns

@@ -55,6 +55,12 @@ module ReviewRun
       %w[id title].each do |k|
         raise Error, "#{path}: missing #{k}" if header[k].nil? || header[k].to_s.empty?
       end
+      id = header['id']
+      raise Error, "#{path}: invalid id: #{id.inspect}" unless id.is_a?(String) && id.match?(/\AF\d+\z/)
+
+      fs = header['first_seen']
+      raise Error, "#{path}: invalid first_seen: #{fs.inspect}" unless fs.nil? || fs.is_a?(Integer)
+
       h = header['history']
       unless h.nil? || (h.is_a?(Array) && h.all?(Hash))
         raise Error, "#{path}: history must be a list of mappings"
@@ -72,9 +78,9 @@ module ReviewRun
     end
 
     def self.next_id(topic_dir)
-      max = Dir.glob(File.join(topic_dir, 'v*', 'findings', 'F*.md')).filter_map do |p|
-        File.basename(p)[/\AF(\d+)\.md\z/, 1]&.to_i
-      end.max
+      paths = Dir.glob(File.join(topic_dir, 'v*', 'findings', 'F*.md')) +
+              Dir.glob(File.join(topic_dir, 'v*', 'tests', 'F*.sh'))
+      max = paths.filter_map { |p| File.basename(p)[/\AF(\d+)\.(?:md|sh)\z/, 1]&.to_i }.max
       format_id((max || 0) + 1)
     end
 

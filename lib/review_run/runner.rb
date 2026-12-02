@@ -336,8 +336,13 @@ module ReviewRun
       end
       return nil unless phase.output
 
-      # the route's output may come from findings-build, which the agent may have failed to run
-      run_findings_tool(rv, 'findings-build') if format2?(rv)
+      # the route's output may come from findings-build, which the agent may have failed to run;
+      # it writes the summary even for an agent that stopped early, so the assessment marks a finished review
+      if format2?(rv)
+        return 'assessment.md missing' unless File.file?(File.join(@workspace_dir, rv.outdir, 'assessment.md'))
+
+        run_findings_tool(rv, 'findings-build')
+      end
       file = File.join(rv.outdir, phase.output)
       return "output #{file} missing" unless File.exist?(File.join(@workspace_dir, file))
 
@@ -655,18 +660,29 @@ module ReviewRun
       "discovery wrote outside #{discovery_dir(rv, agent)}: #{stray.join(', ')}" unless stray.empty?
     end
 
-    # format 2: only added files matching DISCOVERY_ADDS; any change to a file present at base is stray
+    # format 2: only added files matching DISCOVERY_ADDS, tests only of findings new since base;
+    # any change to a file present at base is stray
     def findings_guard(rv, base, dirty_before)
       ok, diff = git('diff', '--name-status', '--no-renames', '-z', base, 'HEAD', '--', rv.outdir, stdout_only: true)
       st_ok, status = git('status', '--porcelain', '--no-renames', '-z', '--untracked-files=all', '--', rv.outdir,
                           stdout_only: true)
-      return 'discovery guard: git failed' unless ok && st_ok
+      ls_ok, tree = git('ls-tree', '--name-only', '-z', base, '--', "#{rv.outdir}/findings/", stdout_only: true)
+      return 'discovery guard: git failed' unless ok && st_ok && ls_ok
 
+      existing = tree.split("\0") + dirty_before
       added = diff.split("\0").each_slice(2).to_h { |st, path| [path, st == 'A'] }
       status.split("\0").each { |e| added[e[3..]] = e.start_with?('??', 'A') unless added.key?(e[3..]) }
-      stray = added.reject { |path, add| add && path.delete_prefix("#{rv.outdir}/").match?(DISCOVERY_ADDS) }.keys
+      stray = added.reject { |path, add| add && discovery_add?(rv, path, existing) }.keys
       stray = (outside_discovery(rv, nil, stray) - dirty_before).sort
       "discovery modified or wrote outside findings: #{stray.join(', ')}" unless stray.empty?
+    end
+
+    def discovery_add?(rv, path, existing)
+      rel = path.delete_prefix("#{rv.outdir}/")
+      return false unless rel.match?(DISCOVERY_ADDS)
+
+      id = rel[%r{\Atests/(F\d+)(?:\.sh|/)}, 1]
+      id.nil? || !existing.include?(File.join(rv.outdir, 'findings', "#{id}.md"))
     end
 
     # staged, modified or untracked under outdir; false when git fails
@@ -700,12 +716,17 @@ module ReviewRun
     end
 
     # usage.json only when this run recorded a phase: a re-run of a finished review leaves none behind
-    # done: the review finished; findings.json (rewritten by findings-metadata) is committed only then
+    # done: the review finished; findings.json (rewritten by findings-metadata) is committed only then,
+    # format 2 also the review files the agent left uncommitted
     def save_usage(rv, usage, done: false)
       meta = File.join(rv.outdir, 'metadata.json')
       paths = [meta]
       paths << File.join(rv.outdir, 'findings.json') if done
-      paths << File.join(rv.outdir, '05-summary.md') if done && format2?(rv)
+      if done && format2?(rv)
+        paths += %w[05-summary.md findings tests assessment.md 02-checks.md 06-reply-draft.md].map do |f|
+          File.join(rv.outdir, f)
+        end
+      end
       return commit(paths, "review(#{rv.topic}): update metadata") unless usage.changed?
 
       usage.write

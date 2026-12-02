@@ -31,7 +31,7 @@ module ReviewRun
 
       FileUtils.mkdir_p(File.join(outdir_abs, 'findings'))
       results = {}
-      carried_ids.each { |id| results[id] = carry_one(id) }
+      carried_ids.each { |id, error| results[id] = error ? carry_unparsed(id, error) : carry_one(id) }
       data = { 'previous' => prev_version, 'findings' => results }
       File.write(rerun_path, JSON.pretty_generate(data))
       data
@@ -45,14 +45,23 @@ module ReviewRun
     def review_dir = File.join(@ws, @project, 'review', @topic)
     def prev_version = File.basename(@prev_dir)[/\Av(\d+)\z/, 1]&.to_i
 
+    # [id, nil] for a carried finding, [id, error] for one whose header does not parse
     def carried_ids
       Dir.glob(File.join(prev_dir_abs, 'findings', 'F*.md')).sort.filter_map do |p|
+        id = File.basename(p, '.md')
         f = Finding.parse(p)
-        File.basename(p, '.md') if Finding::CARRIED.include?(f.header['state'])
-      rescue Finding::Error => e
-        @out.puts "carry #{File.basename(p)}: skipped: #{e.message}"
-        nil
+        [id, nil] if Finding::CARRIED.include?(f.header['state'])
+      rescue StandardError => e
+        [id, e.message.delete_prefix("#{p}: ").lines.first.to_s.chomp]
       end
+    end
+
+    # copied so the review can repair it, never run
+    def carry_unparsed(id, error)
+      copy_finding(id)
+      note = "bad header: #{error}"
+      @out.puts "carry #{id}: #{note}"
+      { 'note' => note }
     end
 
     def copy_unless_present(rel)
@@ -64,10 +73,14 @@ module ReviewRun
       FileUtils.cp_r(src, dst)
     end
 
-    def carry_one(id)
+    def copy_finding(id)
       copy_unless_present("findings/#{id}.md")
       copy_unless_present("tests/#{id}.sh")
       copy_unless_present("tests/#{id}")
+    end
+
+    def carry_one(id)
+      copy_finding(id)
       path = File.join(outdir_abs, 'findings', "#{id}.md")
       finding = Finding.parse(path)
       h = finding.header

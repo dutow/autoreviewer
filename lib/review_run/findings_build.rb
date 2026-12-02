@@ -44,7 +44,7 @@ module ReviewRun
         f = Finding.parse(path)
         apply_defaults(f.header)
         Entry.new(f.header, f.body, section_of(f.header))
-      rescue Finding::Error, SystemCallError, ArgumentError => e
+      rescue StandardError => e
         @warnings << "#{path}: skipped: #{e.message}"
         nil
       end
@@ -76,7 +76,7 @@ module ReviewRun
         finding_paths(dir).each do |path|
           f = Finding.parse(path)
           latest[f.id] = [v, f.header] if latest[f.id].nil? || latest[f.id][0] <= v
-        rescue Finding::Error, SystemCallError, ArgumentError
+        rescue StandardError
           next
         end
       end

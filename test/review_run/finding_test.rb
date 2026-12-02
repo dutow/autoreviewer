@@ -19,7 +19,7 @@ class FindingTest < Minitest::Test
     found_by:
     - claude
     - codex
-    first_seen: v1
+    first_seen: 1
     location: src/a.c:10
     origin: new
     repro: tests/F001.sh
@@ -85,6 +85,17 @@ class FindingTest < Minitest::Test
     end
   end
 
+  def test_rejects_bad_id_and_first_seen
+    ['id: 7', 'id: X1', "id: F1\nfirst_seen: v3", "id: F1\nfirst_seen: '3'"].each do |h|
+      Dir.mktmpdir do |d|
+        a = File.join(d, 'a.md')
+        File.write(a, "---\n#{h}\ntitle: t\n---\nx\n")
+        assert_raises(ReviewRun::Finding::Error, h) { ReviewRun::Finding.parse(a) }
+      end
+    end
+    parse_text("---\nid: F12\ntitle: t\nfirst_seen: 3\n---\nx\n") { |f| assert_equal 3, f.header['first_seen'] }
+  end
+
   def test_optional_keys_may_be_missing_or_null
     Dir.mktmpdir do |d|
       a = File.join(d, 'a.md')
@@ -101,6 +112,16 @@ class FindingTest < Minitest::Test
         File.write(File.join(d, p), '')
       end
       assert_equal 'F011', ReviewRun::Finding.next_id(d)
+    end
+  end
+
+  def test_next_id_counts_test_scripts
+    Dir.mktmpdir do |d|
+      %w[v1/findings/F003.md v2/tests/F007.sh v2/tests/F009/a.sql v2/tests/notes.sh].each do |p|
+        FileUtils.mkdir_p(File.dirname(File.join(d, p)))
+        File.write(File.join(d, p), '')
+      end
+      assert_equal 'F008', ReviewRun::Finding.next_id(d)
     end
   end
 
@@ -131,8 +152,8 @@ class FindingTest < Minitest::Test
   end
 
   def test_unquoted_dates_become_strings
-    parse_text("---\nid: F001\ntitle: t\nfirst_seen: 2026-12-02\nhistory:\n- v: 1\n  at: 2026-12-02 10:00:00 +00:00\n  day: 2026-12-03\n---\nx\n") do |f|
-      assert_equal '2026-12-02', f.header['first_seen']
+    parse_text("---\nid: F001\ntitle: t\nseen: 2026-12-02\nhistory:\n- v: 1\n  at: 2026-12-02 10:00:00 +00:00\n  day: 2026-12-03\n---\nx\n") do |f|
+      assert_equal '2026-12-02', f.header['seen']
       assert_equal '2026-12-03', f.header['history'][0]['day']
       assert_kind_of String, f.header['history'][0]['at']
     end
