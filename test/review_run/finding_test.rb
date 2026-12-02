@@ -121,4 +121,54 @@ class FindingTest < Minitest::Test
       assert_equal 2, f.header['history'].size
     end
   end
+
+  def parse_text(text)
+    Dir.mktmpdir do |d|
+      a = File.join(d, 'a.md')
+      File.write(a, text)
+      yield ReviewRun::Finding.parse(a)
+    end
+  end
+
+  def test_unquoted_dates_become_strings
+    parse_text("---\nid: F001\ntitle: t\nfirst_seen: 2026-12-02\nhistory:\n- v: 1\n  at: 2026-12-02 10:00:00 +00:00\n  day: 2026-12-03\n---\nx\n") do |f|
+      assert_equal '2026-12-02', f.header['first_seen']
+      assert_equal '2026-12-03', f.header['history'][0]['day']
+      assert_kind_of String, f.header['history'][0]['at']
+    end
+  end
+
+  def test_closing_delimiter_must_be_whole_line
+    parse_text("---\nid: F001\ntitle: t\nlocation: x\nnote: |\n  ----\n  ---foo\n---\nbody\n") do |f|
+      assert_equal "----\n---foo\n", f.header['note']
+      assert_equal "body\n", f.body
+    end
+  end
+
+  def test_closing_delimiter_with_suffix_is_not_closing
+    ['---foo', '----'].each do |l|
+      Dir.mktmpdir do |d|
+        a = File.join(d, 'a.md')
+        File.write(a, "---\nid: F001\ntitle: t\n#{l}\nbody\n")
+        assert_raises(ReviewRun::Finding::Error, l) { ReviewRun::Finding.parse(a) }
+      end
+    end
+  end
+
+  def test_crlf_file
+    parse_text("---\r\nid: F001\r\ntitle: t\r\n---\r\nbody\r\n") do |f|
+      assert_equal 'F001', f.id
+      assert_equal "body\n", f.body
+    end
+  end
+
+  def test_rejects_bad_history
+    ['history: oops', "history:\n- a\n- b", 'history: {v: 1}'].each do |h|
+      Dir.mktmpdir do |d|
+        a = File.join(d, 'a.md')
+        File.write(a, "---\nid: F001\ntitle: t\n#{h}\n---\nx\n")
+        assert_raises(ReviewRun::Finding::Error, h) { ReviewRun::Finding.parse(a) }
+      end
+    end
+  end
 end

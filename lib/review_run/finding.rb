@@ -1,3 +1,4 @@
+require 'date'
 require 'yaml'
 
 module ReviewRun
@@ -21,15 +22,15 @@ module ReviewRun
       'verified' => VERIFIED
     }.freeze
 
-    FRONT_MATTER = /\A---[ \t]*\n(.*?)^---[ \t]*\n?(.*)\z/m
+    FRONT_MATTER = /\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\z)(.*)\z/m
 
     attr_reader :header, :body
 
     def self.parse(path)
-      text = File.read(path)
+      text = File.read(path).gsub("\r\n", "\n")
       m = FRONT_MATTER.match(text) or raise Error, "#{path}: missing front matter"
       begin
-        header = YAML.safe_load(m[1])
+        header = stringify_times(YAML.safe_load(m[1], permitted_classes: [Date, Time]))
       rescue Psych::Exception => e
         raise Error, "#{path}: bad YAML: #{e.message}"
       end
@@ -40,9 +41,23 @@ module ReviewRun
       new(header, m[2])
     end
 
+    def self.stringify_times(v)
+      case v
+      when Hash then v.to_h { |k, x| [k, stringify_times(x)] }
+      when Array then v.map { |x| stringify_times(x) }
+      when Date then v.iso8601
+      when Time then v.iso8601
+      else v
+      end
+    end
+
     def self.validate!(header, path)
       %w[id title].each do |k|
         raise Error, "#{path}: missing #{k}" if header[k].nil? || header[k].to_s.empty?
+      end
+      h = header['history']
+      unless h.nil? || (h.is_a?(Array) && h.all?(Hash))
+        raise Error, "#{path}: history must be a list of mappings"
       end
       ENUMS.each do |k, allowed|
         v = header[k]
