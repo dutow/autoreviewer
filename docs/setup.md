@@ -310,6 +310,13 @@ A finding whose header does not parse is copied as is, its script not run, with 
 The pre-pass is committed before any agent runs, and is skipped on resume once `rerun.json` exists.
 The session then re-checks the carried findings against `rerun.json` and adds new ones.
 
+On a later version of a topic the runner also triages the change before any agent runs (`review.triage: false` turns it off).
+A claude haiku call compares the old and new commit series and sets `class` to `identical`, `cosmetic`, `minor`, `major` or `redesign`; a series whose commits are all identical (`git range-diff`) is `identical` without a call.
+`identical` skips the agents: the review is the previous one carried over.
+The result is `triage.json` in the version dir (`class`, `reason`, `changed_files`, `commits`, `model`, `fallback`), committed with the carry and reused on resume; the call is recorded in `usage.json` as phase `triage`.
+For `cosmetic`, `minor` and `major` the prompt's Scope step skips the design review and reviews only the changed code; `redesign` is a full review.
+Without a previous reviewed version, or when triage fails (`fallback` says why), the review is a full one.
+
 A reproducer is `tests/F<n>.sh`, executable bash, run without an agent:
 
 - exit 0 bug absent, 1 bug present, 2 could not run or not applicable;

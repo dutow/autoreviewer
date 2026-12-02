@@ -26,6 +26,7 @@ review:
   primary: claude              # optional; all/both only: the agent that validates and summarizes
   repro_timeout: 300           # optional; seconds per finding reproducer in the runner pre-pass (format 2 routes), default 300
   max_changed_lines: 5000      # optional; skip topics with more changed lines (checked after ingest, before build); 0 = off
+  triage: true                 # optional; format 2 routes: classify a later version against the previous one before the agents run, default true (see setup.md, Findings format)
   claude:                      # optional; overrides the phases.yaml model/effort of every phase
     model: opus
     effort: high
