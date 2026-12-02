@@ -16,7 +16,7 @@ class RunnerTest < Minitest::Test
   FAKE_AGY = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-agy')
   CLI = File.join(ROOT, 'bin', 'review-run')
   ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE ANTHROPIC_API_KEY OPENAI_API_KEY CODEX_API_KEY
-                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX].freeze
+                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX REVIEW_BIN].freeze
   API_WARNING = 'WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key'.freeze
   OUT_REL = 'p/findings/t1/v2'.freeze
 
@@ -332,8 +332,17 @@ class RunnerTest < Minitest::Test
     ENV['REVIEW_DONE_FILE'] = File.join(@root, 'done')
     assert run_topic, output
     assert_equal [false, false, false], calls.map { |c| c['done_file_env'] }
-    assert_equal [{ 'REVIEW_RUN' => '1', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS' => '1' }] * 3, calls.map { |c| c['env'] }
+    env = { 'REVIEW_RUN' => '1', 'REVIEW_BIN' => File.join(@base, 'bin'),
+            'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS' => '1' }
+    assert_equal [env] * 3, calls.map { |c| c['env'] }
     refute File.exist?(File.join(@root, 'done'))
+  end
+
+  def test_review_bin_reaches_codex_and_agy
+    both_setup('agent' => 'all')
+    assert run_topic, output
+    assert_equal %w[codex agy claude], calls.map { |c| c['agent'] }
+    assert_equal [File.join(@base, 'bin')] * 3, calls.map { |c| c['env']['REVIEW_BIN'] }
   end
 
   def test_replay_flag_reaches_prompt
@@ -1703,8 +1712,8 @@ class RunnerTest < Minitest::Test
     assert_equal %w[agy] * 3, agents_of(calls)
   end
 
-  def format2_setup(agent: 'both')
-    write_manifest([{ 'name' => 'review', 'prompt' => '01-review.md', 'output' => 'assessment.md', 'format' => 2 }],
+  def format2_setup(agent: 'both', output: 'assessment.md')
+    write_manifest([{ 'name' => 'review', 'prompt' => '01-review.md', 'output' => output, 'format' => 2 }],
                    route: 'findings')
     File.write(File.join(@ws, 'p', 'project.yaml'),
                YAML.dump('name' => 'p', 'review' => { 'phases' => 'p', 'route' => 'findings', 'agent' => agent },
@@ -1915,6 +1924,32 @@ class RunnerTest < Minitest::Test
     assert_includes git('show', '--name-only', '--format=', 'HEAD').lines.map(&:strip), "#{OUT_REL}/05-summary.md"
     assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
     assert_equal '', dirty('p/findings')
+  end
+
+  def test_format2_route_phase_runs_findings_build_before_output_check
+    format2_setup(agent: 'claude', output: '05-summary.md')
+    format2_plan('review' => { 'write' => %w[findings/F002.md assessment.md] })
+    assert run_topic, output
+    assert_equal [%w[review claude ok]], usage_rows
+    assert_equal "built\n", git('show', "HEAD:#{OUT_REL}/05-summary.md")
+    assert_includes git('log', '--format=%s'), 'review(t1): review output (runner)'
+    assert_equal '', dirty('p/findings')
+  end
+
+  def test_format2_route_phase_findings_build_failure_warns
+    format2_setup(agent: 'claude', output: '05-summary.md')
+    File.write(File.join(@base, 'bin', 'findings-build'), "#!/bin/sh\necho boom\nexit 1\n")
+    refute run_topic
+    assert_includes output, 'WARNING: findings-build failed (continuing)'
+    assert_includes output, "output #{OUT_REL}/05-summary.md missing"
+  end
+
+  def test_format1_route_phase_skips_findings_build
+    both_setup
+    both_plan('review' => { 'write' => ['00-overview.md'] })
+    refute run_topic
+    assert_includes output, "output #{OUT_REL}/05-summary.md missing"
+    refute File.exist?(outdir('05-summary.md'))
   end
 
   def test_format2_missing_findings_build_warns

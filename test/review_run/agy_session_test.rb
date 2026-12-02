@@ -10,7 +10,7 @@ require_relative '../../lib/review_run/agy_session'
 class AgySessionTest < Minitest::Test
   FAKE = File.expand_path('../fixtures/review_run/fake-agy', __dir__)
   USAGE = File.expand_path('../fixtures/review_run/agy-usage.json', __dir__)
-  ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE FAKE_AGY_USAGE FAKE_AGY_CLEANED].freeze
+  ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE FAKE_AGY_USAGE FAKE_AGY_CLEANED REVIEW_BIN].freeze
   PROMPT = "Phase: a\nOutput directory: out\n\nDo a\n".freeze
 
   def setup
@@ -72,6 +72,13 @@ class AgySessionTest < Minitest::Test
     assert_includes @out.string, '-> run_command: write out/a.md'
     assert_includes @out.string, '== result: ok, 60 tokens'
     refute_includes @out.string, '"event"'
+  end
+
+  def test_extra_env_reaches_child
+    s = ReviewRun::AgySession.new(agy_bin: FAKE, workspace_dir: @dir, out: @out, env: { 'REVIEW_BIN' => '/x/bin' })
+    s.run(PROMPT, model: 'gemini-4-neon', effort: 'xhigh', log: @log)
+    assert_equal '/x/bin', calls.first['env']['REVIEW_BIN']
+    assert_equal '1', calls.first['env']['AGY_CLI_DISABLE_AUTO_UPDATE']
   end
 
   def test_big_unicode_prompt_via_stdin

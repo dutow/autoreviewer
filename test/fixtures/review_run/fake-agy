@@ -15,7 +15,8 @@ require 'digest'
 
 Encoding.default_external = Encoding::UTF_8
 
-ENV_SEEN = %w[REVIEW_DONE_FILE REVIEW_RUN CLAUDE_CODE_DISABLE_BACKGROUND_TASKS AGY_CLI_DISABLE_AUTO_UPDATE].freeze
+ENV_SEEN = %w[REVIEW_DONE_FILE REVIEW_RUN REVIEW_BIN CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
+              AGY_CLI_DISABLE_AUTO_UPDATE].freeze
 LIMIT_TEXT = 'You have exhausted your quota on this model.'
 
 if ARGV.include?('--version')

@@ -20,8 +20,9 @@ module ReviewRun
       model.to_s.start_with?('gemini') ? 'Gemini Models' : 'Claude and GPT models'
     end
 
-    def initialize(agy_bin:, workspace_dir:, out:)
+    def initialize(agy_bin:, workspace_dir:, out:, env: {})
       @agy_bin = agy_bin
+      @env = CHILD_ENV.merge(env)
       @workspace_dir = workspace_dir
       @out = out
     end
@@ -40,7 +41,7 @@ module ReviewRun
       fmt = AgyStream.new
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       File.open(log, 'a') do |lf|
-        Open3.popen2e(CHILD_ENV, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
+        Open3.popen2e(@env, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
           begin
             stdin.write(JSON.generate('event' => 'user', 'message' => { 'role' => 'user', 'content' => prompt }) + "\n")
           rescue Errno::EPIPE
@@ -67,7 +68,7 @@ module ReviewRun
     end
 
     def version
-      out, = Open3.capture2e(CHILD_ENV, @agy_bin, '--version', unsetenv_others: false)
+      out, = Open3.capture2e(@env, @agy_bin, '--version', unsetenv_others: false)
       out.split.last || 'unknown'
     rescue SystemCallError
       'unknown'
@@ -106,7 +107,7 @@ module ReviewRun
     # stdout of a short agy command, nil on failure or timeout
     def capture(*args)
       out = nil
-      Open3.popen3(CHILD_ENV, @agy_bin, *args, chdir: @workspace_dir, unsetenv_others: false) do |i, o, e, w|
+      Open3.popen3(@env, @agy_bin, *args, chdir: @workspace_dir, unsetenv_others: false) do |i, o, e, w|
         i.close
         e_reader = Thread.new { e.read }
         begin

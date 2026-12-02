@@ -60,10 +60,11 @@ module ReviewRun
       @out = out
       @sleeper = sleeper
       @clock = clock
+      env = { 'REVIEW_BIN' => File.expand_path(File.join(base_dir, 'bin')) }
       @sessions = {
-        'claude' => Session.new(claude_bin: claude_bin, workspace_dir: workspace_dir, out: out),
-        'codex' => CodexSession.new(codex_bin: codex_bin, workspace_dir: workspace_dir, out: out),
-        'agy' => AgySession.new(agy_bin: agy_bin, workspace_dir: workspace_dir, out: out)
+        'claude' => Session.new(claude_bin: claude_bin, workspace_dir: workspace_dir, out: out, env: env),
+        'codex' => CodexSession.new(codex_bin: codex_bin, workspace_dir: workspace_dir, out: out, env: env),
+        'agy' => AgySession.new(agy_bin: agy_bin, workspace_dir: workspace_dir, out: out, env: env)
       }
       @versions = {}
       @pauses = Agents::NAMES.to_h { |a| [a, Pause.for(state_dir, a)] }
@@ -335,6 +336,8 @@ module ReviewRun
       end
       return nil unless phase.output
 
+      # the route's output may come from findings-build, which the agent may have failed to run
+      run_findings_tool(rv, 'findings-build') if format2?(rv)
       file = File.join(rv.outdir, phase.output)
       return "output #{file} missing" unless File.exist?(File.join(@workspace_dir, file))
 

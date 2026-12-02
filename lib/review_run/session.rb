@@ -9,8 +9,10 @@ module ReviewRun
     # REVIEW_RUN: marker for workspace hooks; done file is review-run's, not the session's
     CHILD_ENV = { 'REVIEW_DONE_FILE' => nil, 'REVIEW_RUN' => '1', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS' => '1' }.freeze
 
-    def initialize(claude_bin:, workspace_dir:, out:)
+    # env: extra child env, on top of CHILD_ENV
+    def initialize(claude_bin:, workspace_dir:, out:, env: {})
       @claude_bin = claude_bin
+      @env = CHILD_ENV.merge(env)
       @workspace_dir = workspace_dir
       @out = out
     end
@@ -27,7 +29,7 @@ module ReviewRun
       rate_limit = nil
       status = nil
       File.open(log, 'a') do |lf|
-        Open3.popen2e(CHILD_ENV, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
+        Open3.popen2e(@env, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
           begin
             stdin.write(prompt)
           rescue Errno::EPIPE
@@ -50,7 +52,7 @@ module ReviewRun
     end
 
     def version
-      out, = Open3.capture2e(CHILD_ENV, @claude_bin, '--version', unsetenv_others: false)
+      out, = Open3.capture2e(@env, @claude_bin, '--version', unsetenv_others: false)
       out.split.first || 'unknown'
     rescue SystemCallError
       'unknown'
