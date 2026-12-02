@@ -20,10 +20,11 @@ build:
 review:
   command: <name>:review-patch # slash command, see .claude/commands/<name>/
   phases: <name>               # phase dir under .claude/review-phases/ (see Review phases)
-  route: single                # route in its phases.yaml: single (default in the examples) or full
+  route: single                # route in its phases.yaml: single (default in the examples), findings or full
   agent: claude                # optional; claude (default), codex, agy, alternate, all or both (see Review agent)
   agents: [claude, agy]        # optional; alternate/all only: the agents taking part, default all three
   primary: claude              # optional; all/both only: the agent that validates and summarizes
+  repro_timeout: 300           # optional; seconds per finding reproducer in the runner pre-pass (format 2 routes), default 300
   max_changed_lines: 5000      # optional; skip topics with more changed lines (checked after ingest, before build); 0 = off
   claude:                      # optional; overrides the phases.yaml model/effort of every phase
     model: opus
@@ -218,9 +219,15 @@ routes:
     skip_if:                   # skip when this file matches
       file: 05-summary.md
       match: "^\\*\\*Post:\\*\\* (nothing to post|moot)"
+  findings:                    # one-session route writing findings/F<n>.md files
+  - name: review
+    prompt: "../../commands/<name>/review-patch-findings.md"
+    output: 05-summary.md
+    format: 2                  # per-finding files, see setup.md
 ```
 
-Phase keys: `name` and `prompt` (required, `name` unique within a route), `output`, `model`, `effort`, `shared`, `skip_if` (`file` in the findings dir plus a `match` regexp).
+Phase keys: `name` and `prompt` (required, `name` unique within a route), `output`, `model`, `effort`, `shared`, `skip_if` (`file` in the findings dir plus a `match` regexp), `format`.
+`format: 2` on a route marks the per-finding file format: the runner carries findings of the previous version before the session (see [setup.md](setup.md#findings-format)).
 A missing prompt file, a duplicate phase name or an unknown route fails the run before any session starts.
 
 After a phase ends, `output` must exist in the findings dir, or the phase fails.
@@ -232,6 +239,7 @@ The runner calls `bin/findings-metadata` (which writes `metadata.json` in the fi
 
 - `single` - the existing review command run as one headless session.
   The phase's `prompt` points at the command file, so the review behaves as before, and the run still gets logs and `usage.json`.
+- `findings` - one headless session like `single`, with `format: 2`: it writes one file per finding and `bin/findings-build` generates `findings.json` and `05-summary.md`.
 - `full` - one session per phase, each with a focused prompt.
   The examples set `route: single` until replays on `full` hold up against `single` reviews (see [setup.md](setup.md#replaying-a-review)).
 

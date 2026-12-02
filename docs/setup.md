@@ -298,6 +298,40 @@ Replays spend subscription tokens like a review, plus a dollar or two per compar
 `replay/` is gitignored and not indexed by the webapp.
 To delete a run, `rm -rf replay/<project>/<topic>/<run>`; if the replay was killed, also run `git -C workspace/<project>/master worktree prune`.
 
+### Findings format
+
+A route with `format: 2` (`findings` in the postgres phases.yaml) keeps each finding as `vN/findings/F<n>.md`, with a YAML header (`post`: POST, POST-MINOR or FYI; `state`; history) and a body.
+Findings are numbered once and keep their number across versions.
+
+Before the session the runner carries the findings of the previous version into the new version dir, adds a history entry for the new version, and reruns each finding's reproducer on the patched build.
+Findings without a result on master get a master run too.
+Results go to `rerun.json` in the version dir.
+The pre-pass is committed before any agent runs, and is skipped on resume once `rerun.json` exists.
+The session then re-checks the carried findings against `rerun.json` and adds new ones.
+
+A reproducer is `tests/F<n>.sh`, executable bash, run without an agent:
+
+- exit 0 bug absent, 1 bug present, 2 could not run or not applicable;
+- it gets `PGBIN`, `WORKDIR` (empty, removed afterwards) and `PGPORT`, and does its own initdb and cleanup;
+- it must exit 2 when what it tests no longer exists;
+- it is killed after `review.repro_timeout` seconds (default 300), which counts as 2;
+- the last output line is `RESULT: OK|BUG|SKIP <reason>`.
+
+`bin/findings-build` writes `findings.json` and `05-summary.md` from the finding files, `rerun.json` and the checks.
+The session calls it as `"$REVIEW_BIN/findings-build"`; the runner exports `REVIEW_BIN` (the `bin/` of the autoreviewer checkout) to every session.
+By hand, set it yourself.
+
+To switch postgres, set `review.route: findings` in `postgres/project.yaml`.
+To check it first, replay reviewed topics and compare them with the original reviews:
+
+```
+bin/review-replay postgres <topic> <vN> findings
+bin/review-compare <run dir> <reference dir>
+```
+
+The compare prompt reads the postable points of a `findings/` review from `05-summary.md` and the finding files.
+`review.agent: all` works on `findings` as on `single`.
+
 ## Pruning old builds and worktrees
 
 Builds and review worktrees pile up: a postgres topic is a few GB, so a few months of reviews fill a disk.
