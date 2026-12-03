@@ -182,6 +182,7 @@ class RunnerTest < Minitest::Test
     assert_equal %w[a b c], u['phases'].map { |p| p['phase'] }
     assert_equal %w[ok ok ok], u['phases'].map { |p| p['status'] }
     assert_equal %w[opus sonnet opus], u['phases'].map { |p| p['model'] }
+    assert_equal [nil, 'high', nil], u['phases'].map { |p| p['effort'] }
     assert_equal 'full', u['route']
     assert_equal '9.9.9', u['claude_version']
     assert_in_delta 1.5, u['total']['cost_usd']
@@ -193,7 +194,9 @@ class RunnerTest < Minitest::Test
 
     log = usage_log
     assert_equal 3, log.size
-    assert_equal %w[time project topic version route phase agent model status cost_usd tokens].sort, log[0].keys.sort
+    assert_equal %w[time project topic version route phase agent model effort status cost_usd tokens
+                    reasoning_tokens].sort, log[0].keys.sort
+    assert_equal [nil, 'high', nil], log.map { |l| l['effort'] }
     assert_equal ['p', 't1', 2, 'full', 'a', 'opus', 'ok'],
                  log[0].values_at('project', 'topic', 'version', 'route', 'phase', 'model', 'status')
     assert_in_delta 0.5, log[0]['cost_usd']
@@ -727,6 +730,10 @@ class RunnerTest < Minitest::Test
     assert_equal 'codex', u['agent_mode']
     assert_equal %w[codex] * 3, agents_of(usage_log)
     assert_equal %w[gpt-6.2-astra] * 3, usage_log.map { |l| l['model'] }
+    assert_equal %w[xhigh] * 3, u['phases'].map { |p| p['effort'] }
+    assert_equal %w[xhigh] * 3, usage_log.map { |l| l['effort'] }
+    assert_equal [7] * 3, u['phases'].map { |p| p['reasoning_tokens'] }
+    assert_equal [7] * 3, usage_log.map { |l| l['reasoning_tokens'] }
   end
 
   def test_claude_model_override
@@ -1613,10 +1620,12 @@ class RunnerTest < Minitest::Test
       assert_equal 'Gemini Models', p.dig('quota', 'group')
       assert_equal({ 'five_hour' => 0.9, 'weekly' => 0.95 }, p.dig('quota', 'before'))
       assert_equal({ 'five_hour' => 0.9, 'weekly' => 0.95 }, p.dig('quota', 'after'))
-      assert_equal 5, p['thinking_tokens']
+      assert_equal 5, p['reasoning_tokens']
+      assert_equal 'xhigh', p['effort']
     end
     assert_includes output, 'agent agy (agy)'
     assert_equal %w[agy] * 3, agents_of(usage_log)
+    assert_equal [5] * 3, usage_log.map { |l| l['reasoning_tokens'] }
   end
 
   def test_agy_quota_failure_does_not_fail_phase

@@ -94,5 +94,5 @@ puts JSON.generate('type' => 'item.completed',
 puts JSON.generate('type' => 'turn.completed',
                    'usage' => { 'input_tokens' => 40, 'cached_input_tokens' => 30,
                                 'cache_write_input_tokens' => 0, 'output_tokens' => 20,
-                                'reasoning_output_tokens' => 0 })
+                                'reasoning_output_tokens' => 7 })
 exit step['exit']

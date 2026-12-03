@@ -43,7 +43,9 @@ module ReviewRun
         end
       end
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-      [to_result(events, model, ms), status, nil]
+      result = to_result(events, model, ms)
+      result.effort = effort if result
+      [result, status, nil]
     end
 
     def version

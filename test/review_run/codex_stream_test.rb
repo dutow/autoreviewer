@@ -38,6 +38,13 @@ class CodexStreamTest < Minitest::Test
     assert_equal 3, r.num_turns
     assert_equal 5, r.duration_ms
     assert_equal({ 'gpt-x' => r.tokens.merge('cost_usd' => nil) }, r.models)
+    assert_equal({ 'reasoning_tokens' => 0 }, r.extra)
+  end
+
+  def test_reasoning_sums_turns
+    evs = [{ 'type' => 'thread.started', 'thread_id' => 't' }] +
+          [3, 4].map { |n| { 'type' => 'turn.completed', 'usage' => { 'output_tokens' => 10, 'reasoning_output_tokens' => n } } }
+    assert_equal({ 'reasoning_tokens' => 7 }, ReviewRun::CodexResult.new(evs, model: 'gpt-x', duration_ms: 5).extra)
   end
 
   def test_error_sample

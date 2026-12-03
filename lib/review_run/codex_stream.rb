@@ -58,7 +58,9 @@ module ReviewRun
     TIME_ONLY_RE = /\A\d{1,2}(?::\d{2}){0,2}\s*(?:am|pm)?\z/i
 
     attr_reader :is_error, :subtype, :text, :cost_usd, :duration_ms,
-                :num_turns, :session_id, :models, :tokens
+                :num_turns, :session_id, :models, :tokens, :reasoning
+    # what the session passed, nil when none
+    attr_accessor :effort
 
     def initialize(events, model:, duration_ms:)
       @duration_ms = duration_ms
@@ -66,11 +68,20 @@ module ReviewRun
       @session_id = events.reverse_each.filter_map { |e| e['thread_id'] if e['type'] == 'thread.started' }.first
       @num_turns = events.count { |e| e['type'] == 'item.completed' }
       @tokens = sum_tokens(events)
+      # part of output
+      @reasoning = events.sum do |e|
+        e['type'] == 'turn.completed' && e['usage'].is_a?(Hash) ? e['usage']['reasoning_output_tokens'].to_i : 0
+      end
       @models = { model => @tokens.merge('cost_usd' => nil) }
       failed = events.select { |e| e['type'] == 'turn.failed' }
       @is_error = !failed.empty? || events.none? { |e| e['type'] == 'turn.completed' }
       @subtype = @is_error ? 'error' : 'success'
       @text = final_text(events, failed)
+    end
+
+    # usage.json fields
+    def extra
+      { 'reasoning_tokens' => reasoning }
     end
 
     def limit_hit?

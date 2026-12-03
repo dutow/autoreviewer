@@ -32,7 +32,8 @@ module ReviewRun
     def run(prompt, model:, effort:, log:, effort_set: false)
       cmd = [@agy_bin, '--print=', '--input-format', 'stream-json', '--output-format', 'stream-json',
              '--dangerously-skip-permissions', '--disable-slash-commands', '--model', model]
-      cmd += ['--effort', effort] if effort && (effort_set || !model.to_s.match?(EFFORT_SUFFIX))
+      effort = nil unless effort_set || !model.to_s.match?(EFFORT_SUFFIX)
+      cmd += ['--effort', effort] if effort
       cmd += ['--log-file', log.sub(/\.jsonl\z/, '') + '.agy.log']
       FileUtils.mkdir_p(File.dirname(log))
       before = quota(model)
@@ -61,6 +62,7 @@ module ReviewRun
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
       result = to_result(events, model, ms)
       if result
+        result.effort = effort
         result.quota_before = before
         result.quota_after = quota(model)
       end

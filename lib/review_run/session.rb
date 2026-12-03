@@ -50,7 +50,9 @@ module ReviewRun
           status = wait.value
         end
       end
-      [to_result(result_ev), status, rate_limit]
+      result = to_result(result_ev)
+      result.effort = effort if result
+      [result, status, rate_limit]
     end
 
     def version

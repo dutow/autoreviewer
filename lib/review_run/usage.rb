@@ -159,6 +159,7 @@ module ReviewRun
         'phase' => phase,
         'agent' => agent,
         'model' => model,
+        'effort' => result.respond_to?(:effort) ? result.effort : nil,
         'started_at' => started_at.iso8601,
         'duration_ms' => result&.duration_ms || 0,
         'num_turns' => result&.num_turns || 0,

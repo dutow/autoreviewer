@@ -100,7 +100,7 @@ class AgyStreamTest < Minitest::Test
 
   def test_extra_fields
     r = result(events('agy-sample.jsonl'))
-    assert_equal({ 'thinking_tokens' => 706 }, r.extra)
+    assert_equal({ 'reasoning_tokens' => 706 }, r.extra)
     r.quota_before = { 'group' => 'Gemini Models', 'five_hour' => 0.9, 'weekly' => 0.95, 'resets' => {} }
     r.quota_after = { 'group' => 'Gemini Models', 'five_hour' => 0.8, 'weekly' => 0.94, 'resets' => {} }
     assert_equal({ 'group' => 'Gemini Models', 'before' => { 'five_hour' => 0.9, 'weekly' => 0.95 },

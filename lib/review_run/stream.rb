@@ -103,6 +103,8 @@ module ReviewRun
 
     attr_reader :is_error, :subtype, :text, :cost_usd, :duration_ms,
                 :num_turns, :session_id, :models, :tokens
+    # what the session passed, nil when none
+    attr_accessor :effort
 
     def self.from_event(event)
       new(event)

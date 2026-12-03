@@ -68,6 +68,8 @@ module ReviewRun
                 :num_turns, :session_id, :models, :tokens, :thinking, :subagents
     # AgySession#quota around the run
     attr_accessor :quota_before, :quota_after
+    # what the session passed, nil when none
+    attr_accessor :effort
 
     def initialize(events, model:, duration_ms:)
       res = events.reverse_each.find { |e| e['event'] == 'result' }&.fetch('result', nil) || {}
@@ -80,6 +82,7 @@ module ReviewRun
       @subtype = @is_error ? 'error' : 'success'
       @text = (@is_error ? res['error'] : res['response']).to_s
       u = res['usage'].is_a?(Hash) ? res['usage'] : {}
+      # part of output, main conversation only
       @thinking = u['thinking_tokens'].to_i
       @tokens = { 'input' => u['input_tokens'].to_i, 'output' => u['output_tokens'].to_i,
                   'cache_read' => u['cache_read_tokens'].to_i, 'cache_write' => 0 }
@@ -108,7 +111,7 @@ module ReviewRun
 
     # usage.json fields
     def extra
-      h = { 'thinking_tokens' => thinking }
+      h = { 'reasoning_tokens' => thinking }
       q = { 'before' => quota_before, 'after' => quota_after }.compact
       unless q.empty?
         h['quota'] = { 'group' => (quota_after || quota_before)['group'] }

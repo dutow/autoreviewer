@@ -883,8 +883,10 @@ module ReviewRun
       Usage.append_log(File.join(@state_dir, 'usage.log'), {
                          'time' => @clock.call.iso8601, 'project' => rv.project, 'topic' => rv.topic,
                          'version' => rv.version, 'route' => rv.route, 'phase' => phase.name, 'agent' => agent,
-                         'model' => model, 'status' => status, 'cost_usd' => Usage.cost(result, agent),
-                         'tokens' => result&.tokens || Usage::TOKEN_KEYS.to_h { |k| [k, 0] }
+                         'model' => model, 'effort' => result.respond_to?(:effort) ? result.effort : nil,
+                         'status' => status, 'cost_usd' => Usage.cost(result, agent),
+                         'tokens' => result&.tokens || Usage::TOKEN_KEYS.to_h { |k| [k, 0] },
+                         'reasoning_tokens' => result.respond_to?(:extra) ? result.extra['reasoning_tokens'] : nil
                        })
     end
 
