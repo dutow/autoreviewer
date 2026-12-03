@@ -1,5 +1,5 @@
 module ReviewListHelper
-  LIST_PARAMS = %w[project versions min route].freeze
+  LIST_PARAMS = %w[project versions min route cost].freeze
 
   SEVERITY_LABELS = {
     "bug" => "BUG", "likely_bug" => "LIKELY", "suspicious" => "SUSP",

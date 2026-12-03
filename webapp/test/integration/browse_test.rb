@@ -240,6 +240,29 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage li", text: "degraded: discovery-agy skipped"
   end
 
+  test "usage block shows effort, token split and API estimate" do
+    File.write(File.join(@reviews_dir, "alpha/findings/t1/v2/usage.json"), JSON.generate(
+      "route" => "findings",
+      "phases" => [
+        { "phase" => "review", "agent" => "codex", "model" => "gpt-6.2-astra", "effort" => "xhigh", "cost_usd" => nil,
+          "status" => "ok", "reasoning_tokens" => 6869,
+          "tokens" => { "input" => 125_000, "cache_read" => 7_846_912, "cache_write" => 0, "output" => 35_169 } },
+        { "phase" => "review", "agent" => "agy", "model" => "gemini-4-neon", "status" => "ok", "thinking_tokens" => 1500,
+          "tokens" => { "input" => 1_000_000, "cache_read" => 0, "cache_write" => 0, "output" => 0 } },
+        { "phase" => "triage", "agent" => "claude", "model" => "haiku", "cost_usd" => 0.01, "status" => "ok" }
+      ],
+      "total" => { "cost_usd" => 0.01,
+                   "tokens" => { "input" => 1_125_000, "cache_read" => 7_846_912, "cache_write" => 0, "output" => 35_169 } }
+    ))
+    get "/p/alpha/t/t1/v/2/f/00-overview.md"
+    assert_select ".side details.usage li.phase", text: /review codex gpt-6.2-astra xhigh ~\$5\.55 ok/
+    assert_select ".side details.usage li.phase span.tokens", text: "in 125k · cache read 7.85M · out 35.2k (reasoning 6.9k)"
+    assert_select ".side details.usage li.phase", text: /review agy gemini-4-neon ~\$3\.00 ok/
+    assert_select ".side details.usage li.phase", text: /triage claude haiku \$0\.01 ok/
+    assert_select ".side details.usage li.tokens", text: /out 35\.2k \(reasoning 8\.4k\)/
+    assert_select ".side details.usage li.est", text: "API estimate ~$8.56"
+  end
+
   test "found by tally and finding list in sidebar" do
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.credits li", text: "found by: claude 1 · codex 2 · agy 0"
@@ -271,7 +294,9 @@ class BrowseTest < ActionDispatch::IntegrationTest
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.usage"
     assert_select ".side details.usage li.phase", count: 2
-    assert_select ".side details.usage", text: /1,010 tokens/
+    assert_select ".side details.usage li.tokens", text: "1,010 tokens: in 110 · cache read 300 · cache write 400 · out 200"
+    assert_select ".side details.usage li.est", count: 0
+    assert_select ".side details.usage li.phase span.tokens", text: "in 100 · cache read 300 · cache write 400 · out 200"
     assert_select ".side details.usage", text: /single/
     assert_select ".side details.usage", text: /\$1\.23/
     assert_select ".side details.usage", text: /review opus \$1\.00 ok/

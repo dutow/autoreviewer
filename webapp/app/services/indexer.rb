@@ -137,6 +137,7 @@ class Indexer
     {
       cost_usd: cost.is_a?(Numeric) ? cost.to_f : nil,
       total_tokens: tokens,
+      est_cost_usd: UsageEstimate.total(u),
       route: u["route"].is_a?(String) ? u["route"] : nil
     }
   end

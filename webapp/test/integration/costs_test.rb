@@ -46,6 +46,16 @@ class CostsTest < ActionDispatch::IntegrationTest
     assert_select "nav.filters a.active", text: "single"
   end
 
+  test "estimate toggle keeps filters" do
+    get "/costs?route=single&cost=est"
+    assert_equal ["2026-06-01", "1", "$1.23", "$1.23"], cells.first(4)
+    assert_select "nav.filters a.active", text: "API price estimate"
+    assert_select "nav.filters a[href=?]", "/costs?cost=est&project=beta&route=single", text: "beta"
+    assert_select "nav.filters a[href=?]", "/costs?route=single", text: "reported cost"
+    get "/costs"
+    assert_select "nav.filters a.active", text: "reported cost"
+  end
+
   test "unknown filter values render empty" do
     get "/costs?project=nope&route=nope"
     assert_response :success

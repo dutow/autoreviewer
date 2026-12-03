@@ -17,8 +17,13 @@ class CostStats
               AND prev.version < review_versions.version)
   SQL
 
-  def initialize(scope)
+  COLUMNS = %w[cost_usd est_cost_usd].freeze
+
+  def initialize(scope, column: "cost_usd")
+    raise ArgumentError, column unless COLUMNS.include?(column)
+
     @scope = scope
+    @column = column
   end
 
   # newest first
@@ -56,8 +61,8 @@ class CostStats
   private
 
   def grouped
-    @scope.where.not(cost_usd: nil).where("#{DAY} IS NOT NULL")
+    @scope.where.not(@column => nil).where("#{DAY} IS NOT NULL")
           .group(Arel.sql(DAY), Arel.sql(REREVIEW))
-          .pluck(Arel.sql(DAY), Arel.sql(REREVIEW), Arel.sql("COUNT(*)"), Arel.sql("SUM(review_versions.cost_usd)"))
+          .pluck(Arel.sql(DAY), Arel.sql(REREVIEW), Arel.sql("COUNT(*)"), Arel.sql("SUM(review_versions.#{@column})"))
   end
 end
