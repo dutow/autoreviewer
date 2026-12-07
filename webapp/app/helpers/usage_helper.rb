@@ -23,7 +23,7 @@ module UsageHelper
   def phase_status(ph)
     return ph["status"].to_s unless ph["status"] == "skipped" && ph["reason"].is_a?(String)
 
-    "skipped (#{truncate(ph["reason"], length: 40)})"
+    "skipped (#{ph["reason"].truncate(40)})"
   end
 
   # reported cost, ~estimate from list prices, or -

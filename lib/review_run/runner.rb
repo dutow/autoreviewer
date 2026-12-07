@@ -306,14 +306,14 @@ module ReviewRun
       why = no_discovery_reason(rv, usage, triage) or return
 
       discovery = rv.phases.select { |p| discovery?(rv, p) }
-      discovery.each do |p|
-        next if usage.last_status(p.name) == 'skipped'
-
-        usage.skip(phase: p.name, agent: discovery_agent(rv, p), reason: why, started_at: @clock.call)
-      end
-      usage.write
+      agents = discovery.to_h { |p| [p.name, discovery_agent(rv, p)] }
       rv.phases -= discovery
       say "#{why}: discovery skipped"
+      return if usage.last_status(rv.phases.last.name) == 'ok'
+
+      fresh = agents.reject { |name, _| usage.last_status(name) == 'skipped' }
+      fresh.each { |name, agent| usage.skip(phase: name, agent: agent, reason: why, started_at: @clock.call) }
+      usage.write if fresh.any?
     end
 
     # nil: discovery runs. A review begun with discovery keeps it.

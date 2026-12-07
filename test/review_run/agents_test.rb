@@ -168,7 +168,10 @@ class AgentsTest < Minitest::Test
     refute d.('codex', 1, :long, :short, :none)
     assert d.('claude', 1, :long, :short, :none)
     assert d.('codex', 2, :short, :short, :none)
-    refute ReviewRun::Agents.dropped?('claude', %w[claude], {}, 1)
+    assert ReviewRun::Agents.dropped?('claude', %w[claude], { 'claude' => :short }, 1)
+    refute d.('codex', 1, :none, :brief, :none)
+    assert d.('codex', 1, :brief, :short, :none)
+    refute d.('codex', 0, :brief, :short, :none)
   end
 
   def test_held_max_paused
@@ -181,6 +184,9 @@ class AgentsTest < Minitest::Test
     assert h.(1, :short, :long, :long)
     refute h.(2, :short, :short, :none)
     assert h.(2, :short, :short, :short)
+    assert h.(1, :none, :brief, :none)
+    assert h.(0, :none, :brief, :none)
+    assert h.(2, :long, :brief, :none)
     assert ReviewRun::Agents.held?('all', %w[claude], { 'claude' => :short }, 1)
     refute ReviewRun::Agents.held?('alternate', all3, { 'claude' => :short, 'codex' => :short }, 0)
   end

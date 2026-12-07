@@ -1505,6 +1505,17 @@ class RunnerTest < Minitest::Test
     assert_equal [%w[review claude], %w[review claude]], phase_agents
   end
 
+  def test_max_paused_brief_pause_of_primary_is_waited_for
+    all_setup('primary' => 'agy', 'max_paused' => 1)
+    agy_usage
+    both_plan('review' => { 'write' => ['05-summary.md'], 'limit_times' => 1, 'limit_agent' => 'agy',
+                            'limit_text' => 'CAPACITY_EXHAUSTED: 429 try again' })
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [300], @slept
+    assert_equal [%w[discovery-claude claude], %w[discovery-codex codex], %w[review agy], %w[review agy]], phase_agents
+    refute usage.key?('degraded')
+  end
+
   def test_max_paused_expired_pause_agent_used_again
     all_setup('max_paused' => 1)
     ReviewRun::Pause.for(@state, 'claude').set(NOW + 3600, by: 'other')
@@ -2435,6 +2446,31 @@ class RunnerTest < Minitest::Test
     assert run_topic, output
     assert_equal 2, calls.size
     assert_equal 3, usage['phases'].size
+  end
+
+  def test_discovery_on_rerun_of_finished_review_leaves_usage_alone
+    discovery_on_setup(%w[major redesign])
+    triage_class('minor')
+    assert run_topic, output
+    u = usage
+    u['claude_version'] = '1.0.0'
+    File.write(outdir('usage.json'), JSON.pretty_generate(u) + "\n")
+    git('commit', '-q', '-am', 'older claude wrote it')
+    assert run_topic, output
+    assert_equal '', dirty('p/findings')
+    assert_equal '1.0.0', usage['claude_version']
+  end
+
+  def test_discovery_on_finished_review_gets_no_skip_rows
+    triage_setup(changed: true, agent: 'claude')
+    triage_class('minor')
+    assert run_topic, output
+    rows = usage_rows
+    add_discovery_on(%w[major redesign], 'agent' => 'both')
+    head = git('rev-parse', 'HEAD').strip
+    assert run_topic, output
+    assert_equal rows, usage_rows
+    assert_equal head, git('rev-parse', 'HEAD').strip
   end
 
   def test_discovery_on_listed_class_runs_discovery

@@ -136,19 +136,23 @@ module ReviewRun
     end
 
     # multi modes leave a paused agent out: a long pause always, a short one while
-    # no more than max_paused agents of the pool are paused
+    # no more than max_paused agents of the pool are paused; brief pauses do not count
     def self.dropped?(agent, pool, states, max_paused)
       s = states[agent] || :none
-      return false if s == :none
+      return s == :long unless s == :short
 
-      s == :long || pool.count { |a| (states[a] || :none) != :none } <= max_paused
+      away(pool.map { |a| states[a] }) <= max_paused
+    end
+
+    def self.away(states)
+      states.count { |x| %i[short long].include?(x) }
     end
 
     def self.held?(mode, pool, states, max_paused = 0)
       s = pool.map { |a| states[a] || :none }
       case mode
       when 'alternate' then s.all? { |x| x != :none }
-      when *MULTI then s.none?(:none) || (s.include?(:short) && s.count { |x| x != :none } > max_paused)
+      when *MULTI then s.none?(:none) || s.include?(:brief) || (s.include?(:short) && away(s) > max_paused)
       else (states[mode] || :none) != :none
       end
     end

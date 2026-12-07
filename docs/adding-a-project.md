@@ -83,7 +83,7 @@ An agy model name with an effort suffix (`gemini-4-neon-high`) gets no `--effort
 
 `all` needs a review prompt that writes every output under `$OUTDIR`, as the example commands do; an older prompt that hardcodes `findings/<topic>/vNN/` paths writes outside the subdir during discovery and fails the check below.
 
-However a discovery ends (done, failed, or skipped on a long limit), the runner checks the version dir: a change outside that discovery's `<agent>/` (committed since its first try started, staged or untracked) fails the review, naming the files.
+However a discovery ends (done, failed, or skipped on a limit), the runner checks the version dir: a change outside that discovery's `<agent>/` (committed since its first try started, staged or untracked) fails the review, naming the files.
 `metadata.json`, `usage.json` and the paths already uncommitted when the first try started are exempt, and nothing is reverted.
 The commit before the first try stays in `usage.json` as `discovery_base` until that discovery is done, with those paths as `discovery_dirty`, so a resumed discovery still catches what an earlier try wrote; remove or revert those files and commit before rerunning.
 A resumed review does not rerun a finished or skipped discovery, and a review whose route phase is already done runs no discovery (unless an earlier discovery try is pending, so its check still runs).
@@ -92,6 +92,7 @@ A resumed review does not rerun a finished or skipped discovery, and a review wh
 `discovery_on` keeps the discovery passes of `all` for big changes.
 It lists the triage classes (`cosmetic`, `minor`, `major`, `redesign`, see [setup.md](setup.md#findings-format)) that get them; the first reviewed version of a topic always does.
 A later version whose class is not in the list runs on the primary alone, and so does one whose triage fell back or gave no result.
+Triage runs on claude, so while claude is paused it falls back and later versions run on the primary alone.
 Its discovery phases are in `usage.json` as `skipped` with the reason (`triage minor`, `triage fallback`, `no triage`), and the review is not degraded.
 An empty list keeps discovery to first versions.
 Without triage (a format 1 route, `review.triage: false`, a replay) the key does nothing: every review gets the discovery passes.
@@ -108,14 +109,15 @@ A usage limit is short when its reset is within 12 hours, long when it is furthe
 `max_paused` lets `all` go on without short-limited agents too.
 A paused agent is dropped when its limit is long, or when no more than `max_paused` agents of `agents` are paused, short or long; a dropped agent is handled as on a long limit.
 With more of them paused a short-limited agent is waited for.
+A pause that ends within 15 minutes is always waited for and is not counted.
 The default 0 waits for every short limit.
 The count is taken when the agent is needed: before its phase, and again when it hits a limit during it.
 
-`all` on a long limit:
+`all` with a dropped agent (a long limit, or a short one within `max_paused`):
 
-- discovery agent long-limited, before or during its discovery: that discovery is skipped and left out of the note; what a cut-short discovery wrote in the subdir is committed as the record.
-- primary long-limited: the first other agent of the list that is not long-limited runs the review phase; its own discovery is not fed back, the others are.
-- all long-limited: the runner waits for the earliest reset and goes on with that agent.
+- discovery agent dropped, before or during its discovery: that discovery is skipped and left out of the note; what a cut-short discovery wrote in the subdir is committed as the record.
+- primary dropped: the first other agent of the list that is not dropped runs the review phase; its own discovery is not fed back, the others are.
+- all dropped: the runner waits for the earliest reset and goes on with that agent.
 
 A degraded review has `"degraded": true` in `usage.json`, a skipped discovery a `skipped` entry.
 
@@ -127,7 +129,7 @@ A refusal pauses nothing, it is about this patch:
 - `alternate`: a `refused` entry, then the next agent that has not refused it takes over.
 - `claude`, `codex`, `agy` or `--agent`: the review fails, as any session error does.
 
-A review where an agent refused or was skipped is degraded.
+A review where an agent refused or was dropped is degraded.
 
 Every session's prompt header names its agent (`Agent: codex`).
 The review commands have each finding in `03-review-validated.md`, and each finding the summary names, carry `**Found by:** <agents>`: the header's agent for its own findings, plus the discovery pass (its subdir name) for findings that pass reported.
