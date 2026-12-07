@@ -1,5 +1,7 @@
 require 'zlib'
 
+require_relative 'triage'
+
 module ReviewRun
   module Agents
     NAMES = %w[claude codex agy].freeze
@@ -25,7 +27,7 @@ module ReviewRun
     end
 
     class Config
-      attr_reader :mode, :primary, :pool
+      attr_reader :mode, :primary, :pool, :discovery_on, :max_paused
 
       def self.from_project(config, route:)
         new((config || {})['review'] || {}, route)
@@ -61,6 +63,8 @@ module ReviewRun
         if multi? && route && !MULTI_ROUTES.include?(route)
           raise ConfigError, "review.agent: '#{@mode}' needs route #{MULTI_ROUTES.join(' or ')}, got '#{route}'"
         end
+        @discovery_on = load_discovery_on(review['discovery_on']) if multi?
+        @max_paused = multi? ? load_max_paused(review['max_paused']) : 0
       end
 
       def multi?
@@ -99,6 +103,24 @@ module ReviewRun
 
         NAMES & names
       end
+
+      def load_discovery_on(list)
+        return nil if list.nil?
+
+        classes = Triage::MODEL_CLASSES
+        unless list.is_a?(Array) && (list.map(&:to_s) - classes).empty?
+          raise ConfigError, "review.discovery_on: expected a list of #{classes.join(', ')}"
+        end
+
+        list.map(&:to_s)
+      end
+
+      def load_max_paused(count)
+        return 0 if count.nil?
+        raise ConfigError, 'review.max_paused: expected an integer >= 0' unless count.is_a?(Integer) && count >= 0
+
+        count
+      end
     end
 
     def self.parity(topic, pool = BOTH_POOL)
@@ -113,11 +135,20 @@ module ReviewRun
       rotate(pool, start).rotate(-1).find { |a| !paused.call(a) } || start
     end
 
-    def self.held?(mode, pool, states)
+    # multi modes leave a paused agent out: a long pause always, a short one while
+    # no more than max_paused agents of the pool are paused
+    def self.dropped?(agent, pool, states, max_paused)
+      s = states[agent] || :none
+      return false if s == :none
+
+      s == :long || pool.count { |a| (states[a] || :none) != :none } <= max_paused
+    end
+
+    def self.held?(mode, pool, states, max_paused = 0)
       s = pool.map { |a| states[a] || :none }
       case mode
       when 'alternate' then s.all? { |x| x != :none }
-      when *MULTI then s.include?(:short) || s.all?(:long)
+      when *MULTI then s.none?(:none) || (s.include?(:short) && s.count { |x| x != :none } > max_paused)
       else (states[mode] || :none) != :none
       end
     end

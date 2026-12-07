@@ -173,6 +173,20 @@ class ReviewQueuePauseTest < Minitest::Test
     assert_match hold_line('p t1', 'agy', @short), out
   end
 
+  def test_all_max_paused_not_held_by_one_short
+    project('p', "  route: single\n  agent: all\n  max_paused: 1\n")
+    @codex.set(@short, by: 'x')
+    refute held('p t1').first
+    @claude.set(@short, by: 'x')
+    res, out = held('p t1')
+    assert res
+    assert_match hold_line('p t1', 'claude', @short), out
+    @claude.set(@long, by: 'x')
+    assert held('p t1').first
+    @codex.set(@long, by: 'x')
+    refute held('p t1').first
+  end
+
   def test_all_subset_ignores_agy_pause
     project('p', "  route: single\n  agent: all\n  agents: [claude, codex]\n")
     ReviewRun::Pause.for(@state, 'agy').set(@short, by: 'x')

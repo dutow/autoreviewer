@@ -139,4 +139,49 @@ class AgentsTest < Minitest::Test
     assert ReviewRun::Agents.held?('all', all3, s.(:long, :long, :long))
     refute ReviewRun::Agents.held?('both', %w[claude codex], s.(:none, :none, :short))
   end
+
+  def test_discovery_on_and_max_paused
+    c = ->(review) { ReviewRun::Agents::Config.new({ 'agent' => 'all' }.merge(review), 'findings') }
+    assert_nil c.({}).discovery_on
+    assert_equal 0, c.({}).max_paused
+    assert_equal %w[major redesign], c.('discovery_on' => %w[major redesign]).discovery_on
+    assert_equal [], c.('discovery_on' => []).discovery_on
+    assert_equal 1, c.('max_paused' => 1).max_paused
+    single = ReviewRun::Agents::Config.new({ 'agent' => 'claude', 'discovery_on' => 'x', 'max_paused' => -1 }, nil)
+    assert_nil single.discovery_on
+    assert_equal 0, single.max_paused
+    [{ 'discovery_on' => 'major' }, { 'discovery_on' => %w[identical] }, { 'discovery_on' => %w[big] },
+     { 'max_paused' => -1 }, { 'max_paused' => '1' }, { 'max_paused' => 1.5 }].each do |bad|
+      e = assert_raises(ReviewRun::Agents::ConfigError) { c.(bad) }
+      assert_match(/\Areview\.#{bad.keys.first}: /, e.message)
+    end
+  end
+
+  def test_dropped
+    all3 = %w[claude codex agy]
+    d = ->(agent, n, c, x, a) { ReviewRun::Agents.dropped?(agent, all3, { 'claude' => c, 'codex' => x, 'agy' => a }, n) }
+    refute d.('codex', 0, :none, :none, :none)
+    assert d.('codex', 0, :none, :long, :none)
+    refute d.('codex', 0, :none, :short, :none)
+    assert d.('codex', 1, :none, :short, :none)
+    refute d.('codex', 1, :short, :short, :none)
+    refute d.('codex', 1, :long, :short, :none)
+    assert d.('claude', 1, :long, :short, :none)
+    assert d.('codex', 2, :short, :short, :none)
+    refute ReviewRun::Agents.dropped?('claude', %w[claude], {}, 1)
+  end
+
+  def test_held_max_paused
+    all3 = %w[claude codex agy]
+    h = ->(n, c, x, a) { ReviewRun::Agents.held?('all', all3, { 'claude' => c, 'codex' => x, 'agy' => a }, n) }
+    refute h.(1, :none, :short, :none)
+    assert h.(1, :short, :short, :none)
+    assert h.(1, :long, :short, :none)
+    refute h.(1, :long, :long, :none)
+    assert h.(1, :short, :long, :long)
+    refute h.(2, :short, :short, :none)
+    assert h.(2, :short, :short, :short)
+    assert ReviewRun::Agents.held?('all', %w[claude], { 'claude' => :short }, 1)
+    refute ReviewRun::Agents.held?('alternate', all3, { 'claude' => :short, 'codex' => :short }, 0)
+  end
 end
