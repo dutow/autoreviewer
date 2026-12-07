@@ -51,7 +51,7 @@
             - quota = q5.all?(Numeric) ? " 5h #{q5.map { |x| format("%g", (x * 100).round(1)) }.join("->")}%" : ""
             - effort = ph["effort"].is_a?(String) ? " #{ph["effort"]}" : ""
             li.phase
-              = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"}#{effort} #{phase_money(ph)} #{ph["status"]}#{quota}"
+              = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"}#{effort} #{phase_money(ph)} #{phase_status(ph)}#{quota}"
               - if ph["tokens"].is_a?(Hash) && UsageEstimate.tokens(ph["tokens"]).values.sum > 0
                 br
                 span.dim.tokens = token_split(ph["tokens"], phase_reasoning(ph))

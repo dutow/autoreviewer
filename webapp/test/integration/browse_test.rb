@@ -230,7 +230,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
         { "phase" => "discovery-agy", "agent" => "agy", "model" => "gemini-4-neon", "status" => "ok",
           "quota" => { "group" => "Gemini Models", "before" => { "five_hour" => 1.0, "weekly" => 0.995 },
                        "after" => { "five_hour" => 0.93, "weekly" => 0.9912 } } },
-        { "phase" => "discovery-agy", "agent" => "agy", "status" => "skipped" },
+        { "phase" => "discovery-agy", "agent" => "agy", "status" => "skipped", "reason" => "triage minor" },
         { "phase" => "review", "agent" => "claude", "model" => "opus", "cost_usd" => 1.0, "status" => "ok" }
       ]
     ))
@@ -238,6 +238,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage", text: /agents all \(claude, codex, agy\)/
     assert_select ".side details.usage li.phase", text: /discovery-agy agy gemini-4-neon - ok 5h 100->93%/
     assert_select ".side details.usage li", text: "degraded: discovery-agy skipped"
+    assert_select ".side details.usage li.phase", text: /discovery-agy agy - - skipped \(triage minor\)/
   end
 
   test "usage block shows effort, token split and API estimate" do
