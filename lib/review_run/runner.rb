@@ -96,6 +96,7 @@ module ReviewRun
       return false if triage == false
       return run_identical(rv, usage, triage['previous']) if triage&.dig('class') == 'identical'
 
+      skip_small_discovery(rv, usage, triage)
       rv.phases.each_with_index do |phase, idx|
         if (why = skip_reason(rv, phase, outdir_abs, usage))
           say "skip #{phase.name}: #{why}"
@@ -298,6 +299,34 @@ module ReviewRun
       end
       usage.write
       finish(rv, usage)
+    end
+
+    # small change: the review runs on the primary alone, discovery phases recorded as skipped
+    def skip_small_discovery(rv, usage, triage)
+      why = no_discovery_reason(rv, usage, triage) or return
+
+      discovery = rv.phases.select { |p| discovery?(rv, p) }
+      discovery.each do |p|
+        next if usage.last_status(p.name) == 'skipped'
+
+        usage.skip(phase: p.name, agent: discovery_agent(rv, p), reason: why, started_at: @clock.call)
+      end
+      usage.write
+      rv.phases -= discovery
+      say "#{why}: discovery skipped"
+    end
+
+    # nil: discovery runs. A review begun with discovery keeps it.
+    def no_discovery_reason(rv, usage, triage)
+      list = rv.agents.discovery_on
+      return nil unless multi?(rv) && list && rv.prev_dir
+      return nil unless format2?(rv) && rv.triage && !@replay
+      return nil if usage.discovery_base
+      return nil if rv.phases.any? { |p| discovery?(rv, p) && ![nil, 'skipped'].include?(usage.last_status(p.name)) }
+      return 'no triage' unless triage
+      return 'triage fallback' if triage['fallback']
+
+      "triage #{triage['class']}" unless list.include?(triage['class'])
     end
 
     def carried_design(text, prev)

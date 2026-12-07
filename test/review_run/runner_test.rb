@@ -2401,4 +2401,135 @@ class RunnerTest < Minitest::Test
                                                       'triage' => false }))
     git('commit', '-q', '-am', 'no triage')
   end
+
+  def add_discovery_on(list, extra = {})
+    path = File.join(@ws, 'p', 'project.yaml')
+    project = YAML.safe_load_file(path)
+    project['review'].merge!({ 'discovery_on' => list }.merge(extra))
+    File.write(path, YAML.dump(project))
+    git('commit', '-q', '-am', 'discovery_on')
+  end
+
+  def discovery_on_setup(list, extra = {})
+    triage_setup(changed: true)
+    add_discovery_on(list, extra)
+  end
+
+  def triage_class(cls)
+    triage_plan('commits' => { 'text' => %({"class": "#{cls}", "reason": "r", "changed_files": []}) })
+  end
+
+  def test_discovery_on_small_change_runs_primary_alone
+    discovery_on_setup(%w[major redesign])
+    triage_class('minor')
+    ok, prompts = run_with_prompts
+    assert ok, output
+    assert_equal %w[commits review], calls.map { |c| c['phase'] }
+    refute_includes prompts.last, 'already ran a discovery pass'
+    assert_equal [['triage', 'claude', 'ok', nil], ['discovery-codex', 'codex', 'skipped', 'triage minor'],
+                  ['review', 'claude', 'ok', nil]], usage_rows('reason')
+    refute usage.key?('degraded')
+    assert_includes output, 'triage minor: discovery skipped'
+    assert_equal '', dirty('p/findings')
+
+    assert run_topic, output
+    assert_equal 2, calls.size
+    assert_equal 3, usage['phases'].size
+  end
+
+  def test_discovery_on_listed_class_runs_discovery
+    discovery_on_setup(%w[major redesign])
+    triage_class('major')
+    assert run_topic, output
+    assert_equal %w[commits discovery-codex review], calls.map { |c| c['phase'] }
+  end
+
+  def test_discovery_on_empty_list_skips_redesign
+    discovery_on_setup([])
+    triage_class('redesign')
+    assert run_topic, output
+    assert_equal %w[commits review], calls.map { |c| c['phase'] }
+    assert_equal 'triage redesign', usage['phases'][1]['reason']
+  end
+
+  def test_discovery_on_fallback_runs_primary_alone
+    discovery_on_setup(%w[major redesign])
+    triage_plan('commits' => { 'text' => 'no json here' })
+    assert run_topic, output
+    assert_equal [%w[triage claude failed], %w[discovery-codex codex skipped], %w[review claude ok]], usage_rows
+    assert_equal 'triage fallback', usage['phases'][1]['reason']
+  end
+
+  def test_discovery_on_no_triage_result_runs_primary_alone
+    format2_setup
+    add_discovery_on(%w[major redesign])
+    assert run_topic, output
+    assert_equal [['discovery-codex', 'codex', 'skipped', 'no triage'], ['review', 'claude', 'ok', nil]],
+                 usage_rows('reason')
+  end
+
+  def test_discovery_on_first_version_runs_discovery
+    discovery_on_setup(%w[major redesign])
+    git('rm', '-rq', 'p/findings/t1/v1')
+    git('commit', '-q', '-m', 'no previous version')
+    assert run_topic, output
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
+  end
+
+  def test_discovery_on_review_begun_with_discovery_keeps_it
+    discovery_on_setup(%w[major redesign])
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('usage.json'), JSON.generate('phases' => [
+                                                     { 'phase' => 'discovery-codex', 'agent' => 'codex', 'status' => 'ok' }
+                                                   ]))
+    ok, prompts = run_with_prompts
+    assert ok, output
+    assert_equal %w[review], calls.map { |c| c['phase'] }
+    assert_includes prompts.last, ReviewRun::Prompt.primary_note_v2(['codex'])
+    assert_equal [%w[discovery-codex codex ok], %w[review claude ok]], usage_rows
+  end
+
+  def test_discovery_on_pending_discovery_try_reruns_it
+    format2_setup
+    r = runner
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      super(rv, phase, prompt, log, usage)
+      raise Interrupt
+    end
+    assert_raises(Interrupt) { capture_io { r.run_topic(project: 'p', topic: 't1') } }
+    assert usage['discovery_base']
+    add_discovery_on(%w[major redesign])
+    assert run_topic, output
+    assert_equal %w[discovery-codex discovery-codex review], calls.map { |c| c['phase'] }
+    refute usage.key?('discovery_base')
+  end
+
+  def test_discovery_on_primary_long_limited_runs_alone_on_next
+    discovery_on_setup(%w[major redesign])
+    triage_class('minor')
+    ReviewRun::Pause.for(@state, 'claude').set(Time.now + (3 * 86_400), by: 'other')
+    assert run_topic, output
+    assert_equal [%w[review codex]], phase_agents
+    assert_equal true, usage['degraded']
+    assert_equal 'triage fallback', usage['phases'].find { |p| p['phase'] == 'discovery-codex' }['reason']
+  end
+
+  def test_discovery_on_inert_on_format1
+    both_setup('discovery_on' => %w[major])
+    prev_usage('claude')
+    assert run_topic, output
+    assert_equal [%w[discovery-codex codex], %w[review claude]], phase_agents
+  end
+
+  def test_discovery_on_inert_with_triage_off
+    discovery_on_setup(%w[major redesign], 'triage' => false)
+    assert run_topic, output
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
+  end
+
+  def test_discovery_on_inert_in_replay
+    discovery_on_setup(%w[major redesign])
+    assert run_topic(replay: true), output
+    assert_equal %w[discovery-codex review], calls.map { |c| c['phase'] }
+  end
 end
