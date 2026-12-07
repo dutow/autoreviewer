@@ -229,7 +229,7 @@ Before starting a topic the queue holds it only when no agent can serve it, by t
 |---|---|
 | `claude` / `codex` / `agy` | that agent paused |
 | `alternate` | every agent of `agents` paused |
-| `all` / `both` | an agent of `agents` short-paused, or all of them long-paused |
+| `all` / `both` | every agent of `agents` paused, or one short-paused with more than `review.max_paused` of them paused (default 0) |
 
 Commit batches run once on one agent: `all` / `both` count as `alternate` over `agents`.
 A held entry keeps its place: the queue starts the first entry behind it that can run, and goes back to the held one once its pause ends.
@@ -321,6 +321,7 @@ A claude haiku call compares the old and new commit series and sets `class` to `
 `identical` skips the agents: the review is the previous one carried over.
 The result is `triage.json` in the version dir (`class`, `reason`, `changed_files`, `commits`, `model`, `fallback`), committed with the carry and reused on resume; the call is recorded in `usage.json` as phase `triage`.
 For `cosmetic`, `minor` and `major` the prompt's Scope step skips the design review and reviews only the changed code; `redesign` is a full review.
+With `review.discovery_on` the class also decides whether an `all` review gets its discovery passes (see [adding-a-project.md](adding-a-project.md#review-agent)).
 Without a previous reviewed version, or when triage fails (`fallback` says why), the review is a full one.
 
 A reproducer is `tests/F<n>.sh`, executable bash, run without an agent:

@@ -24,6 +24,8 @@ review:
   agent: claude                # optional; claude (default), codex, agy, alternate, all or both (see Review agent)
   agents: [claude, agy]        # optional; alternate/all only: the agents taking part, default all three
   primary: claude              # optional; all/both only: the agent that validates and summarizes
+  discovery_on: [major, redesign] # optional; all/both only: triage classes that get the discovery passes, default every review
+  max_paused: 1                # optional; all/both only: go on without this many paused agents, default 0
   repro_timeout: 300           # optional; seconds per finding reproducer in the runner pre-pass (format 2 routes), default 300
   max_changed_lines: 5000      # optional; skip topics with more changed lines (checked after ingest, before build); 0 = off
   triage: true                 # optional; format 2 routes: classify a later version against the previous one before the agents run, default true (see setup.md, Findings format)
@@ -87,13 +89,27 @@ The commit before the first try stays in `usage.json` as `discovery_base` until 
 A resumed review does not rerun a finished or skipped discovery, and a review whose route phase is already done runs no discovery (unless an earlier discovery try is pending, so its check still runs).
 `--agent` (below) runs a plain one-agent review, with no discovery.
 
+`discovery_on` keeps the discovery passes of `all` for big changes.
+It lists the triage classes (`cosmetic`, `minor`, `major`, `redesign`, see [setup.md](setup.md#findings-format)) that get them; the first reviewed version of a topic always does.
+A later version whose class is not in the list runs on the primary alone, and so does one whose triage fell back or gave no result.
+Its discovery phases are in `usage.json` as `skipped` with the reason (`triage minor`, `triage fallback`, `no triage`), and the review is not degraded.
+An empty list keeps discovery to first versions.
+Without triage (a format 1 route, `review.triage: false`, a replay) the key does nothing: every review gets the discovery passes.
+A review that already ran a discovery keeps the rest of them on resume.
+
 A usage limit is short when its reset is within 12 hours, long when it is further out:
 
 | mode | short limit | long limit |
 |---|---|---|
 | `claude` / `codex` / `agy` | wait for the reset and retry | same, plus a tmux notice window naming the agent and the reset time |
 | `alternate` | the next agent takes over | the next agent takes over |
-| `all` / `both` | wait for the reset (keep every model) | degrade, below |
+| `all` / `both` | wait for the reset (keep every model), or degrade within `max_paused` | degrade, below |
+
+`max_paused` lets `all` go on without short-limited agents too.
+A paused agent is dropped when its limit is long, or when no more than `max_paused` agents of `agents` are paused, short or long; a dropped agent is handled as on a long limit.
+With more of them paused a short-limited agent is waited for.
+The default 0 waits for every short limit.
+The count is taken when the agent is needed: before its phase, and again when it hits a limit during it.
 
 `all` on a long limit:
 
