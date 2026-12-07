@@ -37,6 +37,7 @@ module ReviewRun
     DISCOVERY = 'discovery-'.freeze
     DISCOVERY_OUTPUT = '02-code-review.md'.freeze
     DISCOVERY_SKIP = 'usage limit (long)'.freeze
+    DISCOVERY_SKIP_SHORT = 'usage limit'.freeze
     DISCOVERY_REFUSED = 'refused'.freeze
     # what a format-2 discovery may add, relative to the outdir
     DISCOVERY_ADDS = %r{\A(?:findings/F\d+\.md|tests/F\d+(?:\.sh|/.+)|discussion\.txt|patches/.+|00-overview\.md)\z}
@@ -525,7 +526,7 @@ module ReviewRun
                       started_at: started, agent: rv.agent)
           usage.write
         end
-        next if switch_agent(rv) || multi_long_limit?(rv, phase, until_t)
+        next if switch_agent(rv) || multi_dropped?(rv, phase, until_t)
 
         notified ||= notify_long_limit(rv, until_t)
         wait_for_reset(rv, phase, until_t, hits)
@@ -690,30 +691,37 @@ module ReviewRun
       rv.agents.secondaries.select { |a| a != rv.agent && usage.last_status("#{DISCOVERY}#{a}") == 'ok' }
     end
 
-    # sets the agent before each try; false: skip the discovery, its agent is long-limited.
-    # The review runs on the primary unless it is long-limited, then on the first other pool agent
-    # that is not; all long-limited: wait for the earliest reset.
+    # sets the agent before each try; false: skip the discovery, its agent is dropped.
+    # The review runs on the primary unless it is dropped, then on the first other pool agent
+    # that is not; all dropped: wait for the earliest reset.
     def multi_pick(rv, phase, usage)
       return true unless multi?(rv)
 
       now = @clock.call
-      return !@pauses[rv.agent].long?(now) if discovery?(rv, phase)
+      return !dropped?(rv, rv.agent, now) if discovery?(rv, phase)
 
       primary = rv.agents.primary
       order = [primary] + rv.agents.secondaries - rv.refused
-      agent = order.find { |a| !@pauses[a].long?(now) } || wait_for_earliest(order, now)
+      agent = order.find { |a| !dropped?(rv, a, now) } || wait_for_earliest(order, now)
       if agent != primary && rv.agent != agent
-        say "primary #{primary} #{rv.refused.include?(primary) ? 'refused the content' : 'long-limited'}, " \
-            "review runs on #{agent}"
+        why = if rv.refused.include?(primary) then 'refused the content'
+              else @pauses[primary].long?(now) ? 'long-limited' : 'limited'
+              end
+        say "primary #{primary} #{why}, review runs on #{agent}"
         usage.degraded!
       end
       rv.agent = agent
       true
     end
 
+    def dropped?(rv, agent, now)
+      states = rv.agents.pool.to_h { |a| [a, @pauses[a].state(now)] }
+      Agents.dropped?(agent, rv.agents.pool, states, rv.agents.max_paused)
+    end
+
     # not waited out: multi_pick degrades on the next try
-    def multi_long_limit?(rv, phase, until_t)
-      return false unless multi?(rv) && until_t - @clock.call > Pause::LONG
+    def multi_dropped?(rv, phase, until_t)
+      return false unless multi?(rv) && dropped?(rv, rv.agent, @clock.call)
 
       say "#{rv.agent} usage limit in phase #{phase.name}, paused until #{fmt_time(until_t)}"
       true
@@ -721,7 +729,7 @@ module ReviewRun
 
     def wait_for_earliest(agents, now)
       agent, t = agents.map { |a| [a, @pauses[a].until_time || now] }.min_by(&:last)
-      say "#{agents.join(' and ')} long-limited, waiting for #{agent} until #{fmt_time(t)}"
+      say "#{agents.join(' and ')} paused, waiting for #{agent} until #{fmt_time(t)}"
       @sleeper.call([(t - now).ceil, 0].max)
       agent
     end
@@ -732,10 +740,12 @@ module ReviewRun
         say "#{rv.agent} refused the content, discovery skipped"
         log_usage(rv, phase, 'refused', refused)
       else
+        long = @pauses[rv.agent].long?(@clock.call)
         t = @pauses[rv.agent].until_time
-        say "#{rv.agent} long-limited#{" until #{fmt_time(t)}" if t}, discovery skipped"
+        say "#{rv.agent} #{long ? 'long-limited' : 'limited'}#{" until #{fmt_time(t)}" if t}, discovery skipped"
+        reason = long ? DISCOVERY_SKIP : DISCOVERY_SKIP_SHORT
       end
-      usage.skip(phase: phase.name, agent: rv.agent, reason: refused ? refusal(refused) : DISCOVERY_SKIP,
+      usage.skip(phase: phase.name, agent: rv.agent, reason: refused ? refusal(refused) : reason,
                  started_at: @clock.call, result: refused)
       usage.discovery_base = nil
       usage.degraded!

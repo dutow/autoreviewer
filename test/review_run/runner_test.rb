@@ -1443,6 +1443,86 @@ class RunnerTest < Minitest::Test
     assert_includes output, 'primary claude long-limited, review runs on codex'
   end
 
+  def test_max_paused_drops_short_paused_discovery
+    all_setup('max_paused' => 1)
+    ReviewRun::Pause.for(@state, 'codex').set(NOW + 3600, by: 'other')
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [%w[discovery-agy agy], %w[review claude]], phase_agents
+    assert_empty @slept
+    assert_equal [['discovery-codex', 'codex', 'skipped', 'usage limit'], ['discovery-agy', 'agy', 'ok', nil],
+                  ['review', 'claude', 'ok', nil]], usage_rows('reason')
+    assert_equal true, usage['degraded']
+    assert_includes output, 'codex limited until'
+  end
+
+  def test_max_paused_short_paused_primary_replaced
+    all_setup('max_paused' => 1)
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + 3600, by: 'other')
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review codex]], phase_agents
+    assert_empty @slept
+    assert_equal true, usage['degraded']
+    assert_includes output, 'primary claude limited, review runs on codex'
+  end
+
+  def test_max_paused_limit_hit_in_discovery_drops
+    all_setup('max_paused' => 1)
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
+                                     'limit_text' => "You've hit your usage limit. Try again in 1 hour." })
+    assert run_topic(clock: -> { NOW }), output
+    assert_empty @slept
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex skipped], %w[discovery-agy agy ok],
+                  %w[review claude ok]], usage_rows
+    assert_equal true, usage['degraded']
+  end
+
+  def test_max_paused_limit_hit_in_review_hands_over
+    all_setup('max_paused' => 1)
+    both_plan('review' => { 'write' => ['05-summary.md'], 'limit_times' => 1, 'limit_agent' => 'claude',
+                            'limit_event' => LIMIT_EVENT })
+    assert run_topic(clock: -> { NOW }), output
+    assert_empty @slept
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude], %w[review codex]], phase_agents
+    assert_equal true, usage['degraded']
+  end
+
+  def test_max_paused_over_allowance_waits
+    all_setup('max_paused' => 1)
+    ReviewRun::Pause.for(@state, 'agy').set(NOW + (3 * 86_400), by: 'other')
+    both_plan('discovery-codex' => { 'write' => ['02-code-review.md'], 'limit_times' => 1,
+                                     'limit_text' => "You've hit your usage limit. Try again in 1 hour." })
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [3720], @slept
+    assert_equal [%w[discovery-codex codex limit], %w[discovery-codex codex ok], %w[discovery-agy agy skipped],
+                  %w[review claude ok]], usage_rows
+  end
+
+  def test_max_paused_single_agent_pool_waits
+    all_setup('max_paused' => 1, 'agents' => %w[claude])
+    both_plan('review' => { 'write' => ['05-summary.md'], 'limit_times' => 1, 'limit_event' => LIMIT_EVENT })
+    assert run_topic(clock: -> { NOW }), output
+    assert_equal [1120], @slept
+    assert_equal [%w[review claude], %w[review claude]], phase_agents
+  end
+
+  def test_max_paused_expired_pause_agent_used_again
+    all_setup('max_paused' => 1)
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + 3600, by: 'other')
+    t = NOW
+    r = runner(clock: -> { t })
+    r.define_singleton_method(:run_session) do |rv, phase, prompt, log, usage|
+      ret = super(rv, phase, prompt, log, usage)
+      t += 7200 if phase.name == 'discovery-agy'
+      ret
+    end
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, output
+    assert_equal [%w[discovery-codex codex], %w[discovery-agy agy], %w[review claude]], phase_agents
+    refute usage.key?('degraded')
+    assert_empty @slept
+  end
+
   def test_all_single_pool_runs_primary_only
     all_setup('agents' => %w[claude])
     assert run_topic, output
