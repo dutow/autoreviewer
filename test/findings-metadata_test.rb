@@ -12,7 +12,7 @@ class FindingsMetadataTest < Minitest::Test
 
   def with_workspace
     Dir.mktmpdir do |dir|
-      yield FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil }), dir
+      yield FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil }, pause: -> {}), dir
     end
   end
 
@@ -257,7 +257,7 @@ class FindingsMetadataTest < Minitest::Test
 
   def test_rewrite_keeps_people
     with_workspace do |_, dir|
-      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil })
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil }, pause: -> {})
       pdir = write_project(dir, 'postgres', "name: postgres\n")
       write_json(File.join(pdir, 'review', 't5', 'metadata.json'), 'version' => 1)
       vdir = File.join(pdir, 'findings', 't5', 'v1')
@@ -677,6 +677,101 @@ class FindingsMetadataTest < Minitest::Test
       v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]))
       fm.write_topic(File.join(pdir, 'project.yaml'), 't1')
       assert credits_json(v).key?('credits')
+    end
+  end
+
+  def people_versions(dir)
+    pdir = write_project(dir, 'postgres', "name: postgres\n")
+    %w[1 2].zip(%w[2026-01-10T00:00:00Z 2026-01-20T00:00:00Z]).map do |v, at|
+      vdir = File.join(pdir, 'findings', 't9', "v#{v}")
+      write_json(File.join(vdir, 'metadata.json'), 'topic' => 't9', 'version' => v.to_i, 'reviewed_at' => at)
+      FileUtils.mkdir_p(File.join(vdir, 'patches'))
+      File.write(File.join(vdir, 'patches', '0001-x.patch'),
+                 "From abc Mon Sep 17 00:00:00 2001\nFrom: P <p@x>\nSubject: [PATCH] x\n\nm\n---\n")
+      File.join(vdir, 'metadata.json')
+    end
+  end
+
+  def test_backfill_people_fetches_once_per_topic
+    Dir.mktmpdir do |dir|
+      calls = []
+      msg = ->(id, n, at) { { 'id' => id, 'created_at' => at, 'sender' => { 'name' => n, 'email' => "#{n.downcase}@x" } } }
+      body = JSON.generate('messages' => [msg.call(1, 'A', '2026-01-05T00:00:00Z'), msg.call(2, 'B', '2026-01-15T00:00:00Z')])
+      http = ->(url) { calls << url; url == 'https://hackorum.dev/topics/9/messages' ? body : nil }
+      v1, v2 = people_versions(dir)
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: http, pause: -> {})
+      out, = capture_io { assert_equal [v1, v2], fm.backfill_people }
+      assert_includes out, "findings-metadata: wrote #{v1}"
+      assert_includes out, 'backfill-people: wrote 2 metadata files'
+      assert_equal %w[A], JSON.parse(File.read(v1))['participants'].map { |p| p['name'] }
+      assert_equal %w[A B], JSON.parse(File.read(v2))['participants'].map { |p| p['name'] }
+      assert_equal 1, calls.size
+      capture_io { assert_equal [], fm.backfill_people }
+    end
+  end
+
+  def test_backfill_people_pauses_only_before_fetch
+    Dir.mktmpdir do |dir|
+      people_versions(dir)
+      pauses = 0
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { '{"messages":[]}' }, pause: -> { pauses += 1 })
+      capture_io { fm.backfill_people }
+      assert_equal 1, pauses
+    end
+  end
+
+  def test_backfill_people_fetch_failure_leaves_file
+    Dir.mktmpdir do |dir|
+      v1, v2 = people_versions(dir)
+      before = [File.read(v1), File.read(v2)]
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil }, pause: -> {})
+      _, err = capture_io { assert_equal [], fm.backfill_people }
+      assert_match(/t9/, err)
+      assert_equal before, [File.read(v1), File.read(v2)]
+    end
+  end
+
+  def test_backfill_people_skips_filled
+    Dir.mktmpdir do |dir|
+      v1, = people_versions(dir)
+      data = JSON.parse(File.read(v1)).merge('authors' => [], 'participants' => [])
+      File.write(v1, JSON.pretty_generate(data) + "\n")
+      before = File.read(v1)
+      calls = 0
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { calls += 1; nil }, pause: -> {})
+      capture_io { fm.backfill_people(only: /\At9\z/) }
+      assert_equal before, File.read(v1)
+      assert_equal 1, calls
+      calls = 0
+      File.delete(File.join(File.dirname(v1), '..', 'v2', 'metadata.json'))
+      capture_io { assert_equal [], fm.backfill_people }
+      assert_equal 0, calls
+    end
+  end
+
+  def test_commit_people_cli
+    Dir.mktmpdir do |dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      repo = File.join(pdir, 'master')
+      FileUtils.mkdir_p(repo)
+      env = { 'GIT_AUTHOR_NAME' => 'Tom Lane', 'GIT_AUTHOR_EMAIL' => 't@x',
+              'GIT_COMMITTER_NAME' => 'Tom Lane', 'GIT_COMMITTER_EMAIL' => 't@x' }
+      system('git', '-C', repo, 'init', '-q', exception: true)
+      system(env, 'git', '-C', repo, 'commit', '-q', '--allow-empty', '-m', 'fix', exception: true)
+      sha = `git -C #{repo} rev-parse HEAD`.strip
+      cm = File.join(pdir, 'findings', "c#{sha[0, 12]}", 'v1', 'metadata.json')
+      write_json(cm, 'source_url' => "https://git.postgresql.org/cgit/postgresql.git/commit/?id=#{sha}")
+      t1 = File.join(pdir, 'findings', 't1', 'v1', 'metadata.json')
+      write_json(t1, 'topic' => 't1')
+      before = File.read(t1)
+      bin = File.expand_path('../bin/findings-metadata', __dir__)
+      out, st = Open3.capture2e({ 'WORKSPACE_DIR' => dir }, bin, '--commit-people', '--project',
+                                File.join(pdir, 'project.yaml'))
+      assert st.success?, out
+      assert_includes out, "findings-metadata: wrote #{cm}"
+      refute_includes out, t1
+      assert_equal before, File.read(t1)
+      assert_equal [{ 'name' => 'Tom Lane', 'email' => 't@x' }], JSON.parse(File.read(cm))['authors']
     end
   end
 
