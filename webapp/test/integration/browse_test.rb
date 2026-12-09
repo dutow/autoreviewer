@@ -55,6 +55,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
   test "home renders with no indexed reviews" do
     Document.delete_all
     AgentCredit.delete_all
+    ReviewPerson.delete_all
     ReviewVersion.delete_all
     get "/"
     assert_response :success

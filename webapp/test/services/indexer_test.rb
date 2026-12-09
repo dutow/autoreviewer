@@ -165,4 +165,32 @@ class IndexerTest < ActiveSupport::TestCase
       assert ReviewVersion.exists?(project: "alpha-commits", topic: "c0123abcdef")
     end
   end
+
+  test "people from metadata" do
+    with_reviews_root do |root, dir|
+      Indexer.new(root: root).run
+      v2 = ReviewVersion.find_by!(project: "alpha", topic: "t1", version: 2)
+      cols = %i[role name email name_key email_key]
+      assert_equal [["author", "Álvaro Herrera", "alvherre@x.org", "alvaro herrera", "alvherre@x.org"]],
+                   v2.review_people.where(role: "author").pluck(*cols)
+      assert_equal ["Bob Reviewer", "Álvaro Herrera"],
+                   v2.review_people.where(role: "participant").order(:name).pluck(:name)
+
+      ReviewsFixture.commit_change(dir, "alpha/findings/t1/v2/metadata.json",
+                                   '{"title": "x", "authors": "bogus", "participants": [{"name": 3}, "x", {"name": ""}]}')
+      Indexer.new(root: root).run
+      assert_equal 0, v2.reload.review_people.count
+
+      ReviewsFixture.commit_change(dir, "alpha/findings/t1/v2/metadata.json",
+                                   '{"authors": [{"name": "Solo"}]}')
+      Indexer.new(root: root).run
+      assert_equal [["Solo", nil, nil]], v2.reload.review_people.pluck(:name, :email, :email_key)
+
+      FileUtils.rm_rf(File.join(dir, "alpha/findings/t1/v2"))
+      system("git", "-C", dir, "add", "-A", exception: true)
+      system("git", "-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "rm", exception: true)
+      Indexer.new(root: root).run
+      assert_equal 0, ReviewPerson.count
+    end
+  end
 end
