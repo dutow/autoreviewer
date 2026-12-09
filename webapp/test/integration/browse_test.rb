@@ -35,6 +35,16 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select "td", { text: /pr5/, count: 0 }
   end
 
+  test "review header links authors to author search" do
+    get "/p/alpha/t/t1/v/2/f/00-overview.md"
+    assert_response :success
+    assert_select ".topic-head .authors a[href=?]", search_path(q: "Álvaro Herrera", in: "author"), text: "Álvaro Herrera"
+    assert_no_match(/alvherre@x\.org/, response.body)
+    get "/p/alpha/t/t1/v/1/f/00-overview.md"
+    assert_response :success
+    assert_no_match(/Authors:/, response.body)
+  end
+
   test "versions=all shows every version and marks toggle active" do
     get "/?versions=all"
     topics = css_select("table.reviews tbody tr td:nth-child(2) a").map(&:text)

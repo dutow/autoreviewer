@@ -6,6 +6,11 @@
         = @version.project_name
         - if @meta["title"]
           = " · #{@meta["title"]}"
+      - authors = author_names(@meta)
+      - if authors.any?
+        small.authors
+          | Authors: 
+          = safe_join(authors.map { |n| link_to(n, search_path(q: n, in: "author")) }, ", ")
     - toc = @toc.reject { |e| e[:finding] }
     - if toc.any?
       details.toc[open data-key="sections"]
