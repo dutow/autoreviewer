@@ -267,6 +267,22 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage li.est", text: "API estimate ~$8.56"
   end
 
+  test "HIDE_COST drops money from usage block" do
+    File.write(File.join(@reviews_dir, "alpha/findings/t1/v2/usage.json"), JSON.generate(
+      "phases" => [{ "phase" => "triage", "agent" => "claude", "model" => "haiku", "cost_usd" => 0.01, "status" => "ok",
+                     "tokens" => { "input" => 1000, "cache_read" => 0, "cache_write" => 0, "output" => 10 } }],
+      "total" => { "cost_usd" => 0.01, "tokens" => { "input" => 1000, "cache_read" => 0, "cache_write" => 0, "output" => 10 } }
+    ))
+    ENV["HIDE_COST"] = "1"
+    get "/p/alpha/t/t1/v/2/f/00-overview.md"
+    assert_select ".side details.usage li.phase", text: /\Atriage claude haiku ok/
+    assert_select ".side details.usage li.tokens"
+    assert_select ".side details.usage", text: /\$/, count: 0
+    assert_select "header.topbar a.nav[href='/costs']", count: 0
+  ensure
+    ENV.delete("HIDE_COST")
+  end
+
   test "found by tally and finding list in sidebar" do
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.credits li", text: "found by: claude 1 · codex 2 · agy 0"

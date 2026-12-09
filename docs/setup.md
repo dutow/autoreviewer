@@ -38,6 +38,8 @@ Variables (see `.env.example` for the authoritative list):
   Also fill `webapp/config/access.yaml`.
 - `REINDEX_INTERVAL` - seconds between background reindex checks.
   Default 60.
+- `HIDE_COST` - `1` hides dollar amounts in the webapp: no Costs page, no cost in the usage block.
+  Tokens still shown.
 - `PROXY_NETWORK` - network name used by `compose.proxy.yaml`.
   Default `caddy`.
 

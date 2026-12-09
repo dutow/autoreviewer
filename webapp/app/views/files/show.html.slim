@@ -37,11 +37,12 @@
             - skipped = Array(usage["phases"]).grep(Hash).select { |ph| ph["status"] == "skipped" }.map { |ph| ph["phase"] }.uniq
             li = skipped.any? ? "degraded: #{skipped.join(", ")} skipped" : "degraded"
           - phases = Array(usage["phases"]).grep(Hash)
-          - if total["cost_usd"].is_a?(Numeric)
-            li = "total #{format("$%.2f", total["cost_usd"])}"
-          - est = UsageEstimate.total(usage)
-          - if est && !(total["cost_usd"].is_a?(Numeric) && (est - total["cost_usd"]).abs < 0.005)
-            li.est title="claude reported, others at API list prices" = "API estimate ~#{format("$%.2f", est)}"
+          - if show_cost?
+            - if total["cost_usd"].is_a?(Numeric)
+              li = "total #{format("$%.2f", total["cost_usd"])}"
+            - est = UsageEstimate.total(usage)
+            - if est && !(total["cost_usd"].is_a?(Numeric) && (est - total["cost_usd"]).abs < 0.005)
+              li.est title="claude reported, others at API list prices" = "API estimate ~#{format("$%.2f", est)}"
           - if total["tokens"].is_a?(Hash)
             - reasoning = phases.filter_map { |ph| phase_reasoning(ph) }.sum
             li.tokens = "#{number_with_delimiter(total["tokens"].values.grep(Integer).sum)} tokens: #{token_split(total["tokens"], reasoning)}"
@@ -51,7 +52,8 @@
             - quota = q5.all?(Numeric) ? " 5h #{q5.map { |x| format("%g", (x * 100).round(1)) }.join("->")}%" : ""
             - effort = ph["effort"].is_a?(String) ? " #{ph["effort"]}" : ""
             li.phase
-              = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"}#{effort} #{phase_money(ph)} #{phase_status(ph)}#{quota}"
+              - money = show_cost? ? " #{phase_money(ph)}" : ""
+              = "#{ph["phase"]} #{ph["agent"].is_a?(String) ? "#{ph["agent"]} " : ""}#{ph["model"] || "-"}#{effort}#{money} #{phase_status(ph)}#{quota}"
               - if ph["tokens"].is_a?(Hash) && UsageEstimate.tokens(ph["tokens"]).values.sum > 0
                 br
                 span.dim.tokens = token_split(ph["tokens"], phase_reasoning(ph))
