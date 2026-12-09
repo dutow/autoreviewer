@@ -417,6 +417,7 @@ commit_review:
   command: <name>:review-commits
   window: "02:00-05:00"   # local-time enqueue window (default shown)
   max_batch: 10           # max commits per session (default shown)
+  agents: [claude, agy]   # optional: each listed agent reviews every batch
 ```
 
 When the base-branch refresh pulls in new commits, the poller checks whether to enqueue a batch: only if the current local time falls inside the configured `window` AND at least 20 hours have passed since the last batch was enqueued (use `REVIEW_POLL_COMMITS_NOW=1` to bypass both for testing).
@@ -424,12 +425,17 @@ On first enablement, the poller baselines to `HEAD~20`, so the first batch cover
 
 Each batch enqueues `<project> commits <from>..<to>` with at most `max_batch` commits per session.
 The queue launches `bin/review-run --commits <project> <from>..<to>`, which runs the `command` (a slash command like `<name>:review-commits`) as one headless session on the refreshed base checkout - no ingest and no build step.
-Commit reviews run on the project's `review.agent` (`all` / `both` pick one agent like `alternate`, switching on a usage limit), claude on opus, have no phases, and log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl` and `state/usage.log`.
+Without `agents`, commit reviews run on the project's `review.agent` (`all` / `both` pick one agent like `alternate`, switching on a usage limit) and log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl`.
+With `agents`, each listed agent runs the command on the batch, one after another, logging to `commits-<agent>.jsonl`; the queue holds the batch while a listed agent has a short usage limit, and an agent with a long one (over 12h, also when hit mid-run) is skipped for that batch, logged with status `skipped`; the batch fails when every agent is skipped.
+`--agent` forces one agent and ignores the list.
+Claude runs on opus; per-agent `review.<agent>` model and effort settings apply.
+Commit reviews have no phases and log usage to `state/usage.log`.
+The command gets the running agent as `$AGENT`.
 
-Flagged commits are written to `<name>/findings/c<sha>/v1/`.
+Flagged commits are written to `<name>/findings/c<sha>/v1/`, one `00-commit-review-<agent>.md` per agent that flagged it (older reviews: `00-commit-review.md`).
 The webapp lists `c<hex>` topics of a project with a `commit_review` section as a separate project, `<name>-commits`.
 
-The ledger `<name>/commit-reviews.log` (gitignored) records each reviewed commit: one line per commit, format `<timestamp> <sha> CLEAN|FLAGGED <subject>`.
+The ledger `<name>/commit-reviews.log` (gitignored) records each reviewed commit: one line per commit, format `<timestamp> <sha> CLEAN|FLAGGED <agent> <subject>` (older lines have no agent).
 The poller's own progress is tracked in `state/poll.state`.
 
 ## Generic build hooks (reference, from the example workspace)

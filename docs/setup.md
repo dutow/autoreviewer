@@ -194,9 +194,9 @@ A failed phase stops the review, prints `FAILED: <reason>`, and opens a tmux win
 ### Logs and usage
 
 - `state/logs/<project>-<topic>-v<N>/<NN>-<phase>.jsonl` - the raw stream-json output of each phase session, appended on every run.
-  Commit reviews log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl`.
+  Commit reviews log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl` (`commits-<agent>.jsonl` with `commit_review.agents`).
   `bin/review-prune` removes log dirs untouched for `REVIEW_PRUNE_DAYS` days (see [Pruning](#pruning-old-builds-and-worktrees)).
-- `state/usage.log` - one JSON line per finished or limit-interrupted phase: time, project, topic, version, route, phase, agent, model, effort, status (`ok`, `failed`, `limit`), cost, tokens and `reasoning_tokens`.
+- `state/usage.log` - one JSON line per finished or limit-interrupted phase: time, project, topic, version, route, phase, agent, model, effort, status (`ok`, `failed`, `limit`; `skipped` for a long-limited commit review agent), cost, tokens and `reasoning_tokens`.
 - `<project>/findings/<topic>/vNN/usage.json` - committed with the findings: route, agent versions, per-phase agent, model, effort, tokens, cost and duration, and totals.
   Tokens are `input` (uncached), `cache_read`, `cache_write` and `output` for every agent; codex counts cached tokens in its input, the runner moves them to `cache_read`.
   Effort is what the runner passed to the agent, nil when none (and absent in reviews from before 2026-12-03).
