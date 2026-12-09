@@ -24,11 +24,20 @@ class FilesController < ApplicationController
 
   private
 
+  def finding_url
+    ids = Dir.glob(File.join(@version.dir, "findings", "F*.md")).map { |p| File.basename(p, ".md") }.to_set
+    lambda do |id|
+      next unless ids.include?(id)
+
+      finding_file_path(@version.project_name, @version.topic_name, @version.number, "findings/#{id}.md")
+    end
+  end
+
   def prepare_content
     text = @file.read_text
     case @file.kind
     when "markdown"
-      @content_html, @toc = helpers.render_markdown(text)
+      @content_html, @toc = helpers.render_markdown(text, finding_url: finding_url)
     when "patch"
       @content_html = helpers.diff_html(text)
       @toc = helpers.diff_toc(text)

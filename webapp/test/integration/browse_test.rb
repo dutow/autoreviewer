@@ -282,6 +282,17 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.credits", count: 0
   end
 
+  test "markdown links finding ids to their pages" do
+    v2 = File.join(@reviews_dir, "alpha/findings/t1/v2")
+    FileUtils.mkdir_p(File.join(v2, "findings"))
+    File.write(File.join(v2, "findings/F001.md"), "---\nid: F001\n---\n\nbody\n")
+    File.write(File.join(v2, "05-summary.md"), "# Summary\n\n### 1. F001: Thing\n\nAlso F002.\n")
+    get "/p/alpha/t/t1/v/2/f/05-summary.md"
+    assert_response :success
+    assert_select "article.markdown h3 a[href=?]", "/p/alpha/t/t1/v/2/f/findings/F001.md", text: "F001"
+    assert_select "article.markdown a", text: "F002", count: 0
+  end
+
   test "findings json hidden from files" do
     get "/p/alpha/t/t1/v/2/f/00-overview.md"
     assert_select ".side details.files a", { text: /findings\.json/, count: 0 }
