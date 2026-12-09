@@ -1,0 +1,57 @@
+require 'minitest/autorun'
+
+require_relative '../../lib/review_run/people'
+
+class PeopleTest < Minitest::Test
+  def test_from_patches_header_and_trailers
+    p1 = "From abc Mon Sep 17 00:00:00 2001\nFrom: =?UTF-8?q?=C3=81lvaro=20Herrera?= <alvherre@x.org>\n" \
+         "Date: x\nSubject: [PATCH] y\n\nbody\n\nAuthor: Chao Li <lic@highgo.com>\nCo-authored-by: Tom Lane <tgl@sss.pgh.pa.us>\n" \
+         "---\n src/a.c | 1 +\n+Author: Not Me <no@x>\n"
+    p2 = "From def Mon Sep 17 00:00:00 2001\nFrom: Chao Li <LIC@highgo.com>\nSubject: z\n\nmsg\n---\n"
+    assert_equal [{ 'name' => 'Álvaro Herrera', 'email' => 'alvherre@x.org' },
+                  { 'name' => 'Chao Li', 'email' => 'lic@highgo.com' },
+                  { 'name' => 'Tom Lane', 'email' => 'tgl@sss.pgh.pa.us' }], ReviewRun::People.from_patches([p1, p2])
+  end
+
+  def test_folded_from_header
+    p = "From: =?UTF-8?q?Some=20Very=20Long?=\n =?UTF-8?q?=20Name?= <s@x>\nSubject: a\n\nm\n---\n"
+    assert_equal 'Some Very Long Name', ReviewRun::People.from_patches([p]).first['name']
+  end
+
+  def test_hackorum_only
+    h = "From: hackorum <git@hackorum.dev>\nSubject: Apply a.diff\n\n---\n"
+    real = "From: A <a@x>\nSubject: s\n\n---\n"
+    assert ReviewRun::People.hackorum_only?([h, h])
+    refute ReviewRun::People.hackorum_only?([h, real])
+    refute ReviewRun::People.hackorum_only?([])
+    assert_equal [{ 'name' => 'A', 'email' => 'a@x' }], ReviewRun::People.from_patches([h, real])
+  end
+
+  def test_from_messages_until_and_noreply
+    msgs = [{ 'created_at' => '2026-01-01T00:00:00Z', 'sender' => { 'name' => 'PG Bug reporting form', 'email' => 'noreply@postgresql.org' } },
+            { 'created_at' => '2026-01-02T00:00:00Z', 'sender' => { 'name' => 'A', 'email' => 'a@x' } },
+            { 'created_at' => '2026-01-03T00:00:00Z', 'sender' => { 'name' => 'A', 'email' => 'A@x' } },
+            { 'created_at' => '2026-02-01T00:00:00Z', 'sender' => { 'name' => 'Late', 'email' => 'l@x' } }]
+    assert_equal [{ 'name' => 'A', 'email' => 'a@x' }],
+                 ReviewRun::People.from_messages(msgs, Time.utc(2026, 1, 31))
+    assert_equal 2, ReviewRun::People.from_messages(msgs, nil).size
+    assert_equal({ 'name' => 'A', 'email' => 'A@x' }, ReviewRun::People.poster(msgs, 3))
+    assert_nil ReviewRun::People.poster(msgs, 9)
+  end
+
+  def test_from_commit_git_author_only_without_author_trailer
+    assert_equal [{ 'name' => 'shihao zhong', 'email' => 's@x' }],
+                 ReviewRun::People.from_commit('Tom Lane', 't@x', "Fix x\n\nAuthor: shihao zhong <s@x>\nReviewed-by: B <b@x>\n")
+    assert_equal [{ 'name' => 'Nathan Bossart', 'email' => 'n@x' }, { 'name' => 'Tom Lane', 'email' => 't@x' }],
+                 ReviewRun::People.from_commit('Nathan Bossart', 'n@x', "Fix\n\nCo-authored-by: Tom Lane <t@x>\n")
+  end
+
+  def test_from_pr_discussion
+    text = "PR #1: T\nAuthor: alice\nURL: u\n\n===== ISSUE COMMENTS =====\n\n--- bob (2026-01-01T00:00:00Z) ---\n" \
+           "--- a/src/x.c\n--- i/test/y\n\n--- codecov-commenter (2026-01-01) ---\n--- dep[bot] [COMMENTED] (x) ---\n" \
+           "--- carol [APPROVED] (2026-01-02) ---\n--- dave on src/a.c:3 ---\n"
+    authors, parts = ReviewRun::People.from_pr_discussion(text)
+    assert_equal [{ 'name' => 'alice' }], authors
+    assert_equal %w[alice bob carol dave], parts.map { |p| p['name'] }
+  end
+end
