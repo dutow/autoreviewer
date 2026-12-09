@@ -2069,7 +2069,7 @@ class RunnerTest < Minitest::Test
 
   def test_format2_finish_commits_review_files
     format2_setup(agent: 'claude', output: '05-summary.md')
-    files = %w[assessment.md 02-checks.md 06-reply-draft.md findings/F002.md tests/F002.sh tests/F002/a.sql]
+    files = %w[assessment.md 02-checks.md findings/F002.md tests/F002.sh tests/F002/a.sql]
     format2_plan('review' => { 'write' => files, 'commit' => false })
     assert run_topic, output
     assert_equal '', dirty('p/findings')

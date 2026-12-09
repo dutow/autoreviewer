@@ -899,8 +899,7 @@ module ReviewRun
       paths = [meta]
       paths << File.join(rv.outdir, 'findings.json') if done
       if done && format2?(rv)
-        paths += %w[05-summary.md findings tests assessment.md 02-checks.md 00-overview.md 01-design-review.md
-                    06-reply-draft.md].map do |f|
+        paths += %w[05-summary.md findings tests assessment.md 02-checks.md 00-overview.md 01-design-review.md].map do |f|
           File.join(rv.outdir, f)
         end
       end

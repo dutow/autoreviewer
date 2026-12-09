@@ -232,12 +232,6 @@ routes:
     prompt: 02-design.md
     output: 01-design-review.md
     shared: true               # prepend shared.md
-  - name: reply
-    prompt: 07-reply.md
-    output: 06-reply-draft.md
-    skip_if:                   # skip when this file matches
-      file: 05-summary.md
-      match: "^\\*\\*Post:\\*\\* (nothing to post|moot)"
   findings:                    # one-session route writing findings/F<n>.md files
   - name: review
     prompt: "../../commands/<name>/review-patch-findings.md"
