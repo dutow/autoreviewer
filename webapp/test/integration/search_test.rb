@@ -87,6 +87,46 @@ class SearchTest < ActionDispatch::IntegrationTest
     assert_select ".hit", count: 0
   end
 
+  test "author search is accent insensitive and hides emails" do
+    get "/search", params: { q: "alvaro", in: "author" }
+    assert_response :success
+    assert_select "table.reviews tbody tr", count: 1
+    assert_select "table.reviews a[href*=?]", "/t/t1/v/2"
+    assert_select "nav.filters a.active", text: "authors"
+    refute_includes response.body, "alvherre@x.org"
+  end
+
+  test "participant is not author" do
+    get "/search", params: { q: "bob rev", in: "author" }
+    assert_select "table.reviews tbody tr", count: 0
+    get "/search", params: { q: "bob rev", in: "participant" }
+    assert_select "table.reviews tbody tr", count: 1
+  end
+
+  test "short people query shows hint" do
+    get "/search", params: { q: "al", in: "author" }
+    assert_includes response.body, "at least 3 characters"
+    assert_select "table.reviews tbody tr", count: 0
+  end
+
+  test "author search is topic level unless all versions" do
+    ReviewsFixture.commit_change(@reviews_dir, "alpha/findings/t1/v1/metadata.json",
+                                 '{"authors":[{"name":"Zed Oldauthor"}]}')
+    Indexer.new(root: ReviewsRoot.new(path: @reviews_dir)).run
+    get "/search", params: { q: "oldauthor", in: "author" }
+    assert_select "table.reviews tbody tr", count: 1
+    assert_select "table.reviews a[href*=?]", "/t/t1/v/2"
+    get "/search", params: { q: "oldauthor", in: "author", versions: "all" }
+    assert_select "table.reviews tbody tr", count: 1
+    assert_select "table.reviews a[href*=?]", "/t/t1/v/1"
+  end
+
+  test "unknown in falls back to titles" do
+    get "/search", params: { q: "QUAL push", in: "bogus" }
+    assert_select "table.reviews tbody tr", count: 1
+    assert_select "nav.filters a.active", text: "titles"
+  end
+
   test "requires login" do
     delete "/logout"
     get "/search", params: { q: "frobnicator" }
