@@ -46,6 +46,17 @@ module ReviewRun
       str.strip.sub(/\A"(.*)"\z/m, '\1').gsub(/\\(.)/, '\1').strip
     end
 
+    def normalize(person)
+      return nil unless person
+
+      email = person['email'].to_s.strip
+      name = person['name'].to_s.strip
+      name = email if name.empty?
+      return nil if name.empty?
+
+      email.empty? ? { 'name' => name } : { 'name' => name, 'email' => email }
+    end
+
     def dedup(list)
       list.uniq { |p| (p['email'] || p['name']).downcase }
     end
@@ -57,7 +68,7 @@ module ReviewRun
         patch_from(head).map { |a| parse_address(a) } +
           msg.filter_map { |l| (m = l.strip.match(TRAILER)) && parse_address(m[2]) }
       end
-      dedup(people.compact.reject { |p| p['email']&.casecmp?(HACKORUM) })
+      dedup(people.filter_map { |p| normalize(p) }.reject { |p| p['email']&.casecmp?(HACKORUM) })
     end
 
     def patch_from(head)
@@ -72,8 +83,15 @@ module ReviewRun
     end
 
     def from_messages(messages, until_time)
-      msgs = messages.select { |m| until_time.nil? || Time.iso8601(m['created_at']) <= until_time }
-      dedup(msgs.filter_map { |m| m['sender'] }.reject { |s| s['email'].to_s.match?(/\Anoreply@/i) })
+      msgs = messages.select { |m| until_time.nil? || (t = parse_time(m['created_at'])) && t <= until_time }
+      people = msgs.filter_map { |m| normalize(m['sender']) }
+      dedup(people.reject { |s| s['email'].to_s.match?(/\Anoreply@/i) })
+    end
+
+    def parse_time(str)
+      Time.iso8601(str.to_s)
+    rescue ArgumentError
+      nil
     end
 
     def poster(messages, version)
@@ -84,9 +102,9 @@ module ReviewRun
 
     def from_commit(name, email, body)
       trailers = body.to_s.lines.filter_map { |l| (m = l.strip.match(TRAILER)) && [m[1].downcase, parse_address(m[2])] }
-      git = name.to_s.empty? ? nil : { 'name' => name, 'email' => email }.compact
+      git = normalize({ 'name' => name, 'email' => email })
       git = nil if trailers.any? { |k, _| k == 'author' }
-      dedup([git, *trailers.map(&:last)].compact)
+      dedup([git, *trailers.map { |_, p| normalize(p) }].compact)
     end
 
     def from_pr_discussion(text)

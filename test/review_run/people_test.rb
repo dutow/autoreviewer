@@ -54,4 +54,21 @@ class PeopleTest < Minitest::Test
     assert_equal [{ 'name' => 'alice' }], authors
     assert_equal %w[alice bob carol dave], parts.map { |p| p['name'] }
   end
+
+  def test_blank_emails_normalized
+    msgs = [{ 'created_at' => '2026-01-01T00:00:00Z', 'sender' => { 'name' => 'A', 'email' => '' } },
+            { 'created_at' => '2026-01-02T00:00:00Z', 'sender' => { 'name' => 'B', 'email' => ' ' } },
+            { 'created_at' => '2026-01-03T00:00:00Z', 'sender' => { 'name' => 'C', 'email' => nil } },
+            { 'created_at' => '2026-01-04T00:00:00Z', 'sender' => { 'name' => '', 'email' => '' } }]
+    assert_equal [{ 'name' => 'A' }, { 'name' => 'B' }, { 'name' => 'C' }], ReviewRun::People.from_messages(msgs, nil)
+    assert_equal [{ 'name' => 'Tom' }], ReviewRun::People.from_commit('Tom', '', "x\n")
+  end
+
+  def test_bad_created_at_skipped
+    msgs = [{ 'created_at' => nil, 'sender' => { 'name' => 'A', 'email' => 'a@x' } },
+            { 'created_at' => 'junk', 'sender' => { 'name' => 'B', 'email' => 'b@x' } },
+            { 'created_at' => '2026-01-01T00:00:00Z', 'sender' => { 'name' => 'C', 'email' => 'c@x' } }]
+    assert_equal %w[C], ReviewRun::People.from_messages(msgs, Time.utc(2026, 2, 1)).map { |p| p['name'] }
+    assert_equal %w[A B C], ReviewRun::People.from_messages(msgs, nil).map { |p| p['name'] }
+  end
 end
