@@ -19,6 +19,7 @@ class FilesController < ApplicationController
     @meta = version.metadata
     @versions = version.topic.versions
     @files = version.display_files
+    @tabs = version.tabs(@files)
     prepare_content
   end
 

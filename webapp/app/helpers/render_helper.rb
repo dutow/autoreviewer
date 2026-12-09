@@ -18,8 +18,13 @@ module RenderHelper
     }, plugins: { syntax_highlighter: nil })
     doc = Nokogiri::HTML5.fragment(html)
     toc = doc.css("h1, h2, h3").filter_map do |h|
-      id = h.at_css("a.anchor")&.[]("id")
-      { level: h.name[1].to_i, id: id, text: h.text.strip } if id
+      anchor = h.at_css("a.anchor") or next
+      finding = h.text.strip[FINDING_HEADING_RE, 1]
+      anchor["id"] = finding.downcase if finding
+      anchor["href"] = "##{anchor["id"]}" if finding && anchor["href"]
+      next unless anchor["id"]
+
+      { level: h.name[1].to_i, id: anchor["id"], text: h.text.strip, **(finding ? { finding: true } : {}) }
     end
     agent_badges(doc)
     finding_links(doc, finding_url) if finding_url
@@ -49,6 +54,7 @@ module RenderHelper
   end
 
   FINDING_ID_RE = /\bF\d{3,}\b/
+  FINDING_HEADING_RE = /\A\d+\.\s+(F\d{3,}):/
 
   # finding ids (F001) in text or as a whole inline code span link to their finding page;
   # finding_url returns nil for ids without one

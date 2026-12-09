@@ -151,6 +151,57 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".crumbs a", text: "raw"
   end
 
+  test "viewer tabs for docs and dirs, finding anchors out of toc" do
+    v2 = File.join(@reviews_dir, "alpha/findings/t1/v2")
+    File.write(File.join(v2, "05-summary.md"), <<~MD)
+      # Review Summary: t1 v2
+
+      **Important:** 1 finding
+      **Design verdict:** MECHANISM_DOUBT -- hmm
+
+      ## Findings
+
+      | # | ID | Finding |
+      |---|----|---------|
+      | 1 | F001 | [Leak](#f001) |
+
+      ## Important findings
+
+      ### 1. F001: Leak (new, reproduced)
+
+      text
+    MD
+    File.write(File.join(v2, "01-design-review.md"), "# Design\n")
+    File.write(File.join(v2, "assessment.md"), "x\n")
+    FileUtils.mkdir_p(File.join(v2, "findings"))
+    File.write(File.join(v2, "findings/F001.md"), "---\nid: F001\n---\nx\n")
+
+    get "/p/alpha/t/t1/v/2/f/05-summary.md"
+    assert_response :success
+    labels = css_select("nav.tabs a").map { |a| a.children.first.text.strip }
+    assert_equal ["Summary", "Overview", "Design review", "Code review", "Findings", "Tests", "Patches", "Codex"], labels
+    assert_select "nav.tabs a.active", text: "Summary"
+    assert_select "nav.tabs a", text: /Design review/ do
+      assert_select "span.verdict.verdict-bad", text: "mechanism doubt"
+    end
+    assert_select "nav.tabs a[href=?]", "/p/alpha/t/t1/v/2/f/findings/F001.md" do
+      assert_select "span.count", text: "1"
+    end
+    assert_select "article.markdown h3 a.anchor#f001"
+    assert_select "article.markdown td a[href='#f001']", text: "Leak"
+    assert_select ".side details.toc a[href='#f001']", count: 0
+    assert_select ".side details.toc a[href='#important-findings']"
+    assert_select ".side details.files details.subdir:not([open])", minimum: 3
+
+    get "/p/alpha/t/t1/v/2/f/findings/F001.md"
+    assert_select "nav.tabs a.active", text: /Findings/
+    assert_select ".side details.files details.subdir[open]", count: 1
+    assert_select ".side details.files details.subdir[open] a.active", text: /F001\.md/
+
+    get "/p/alpha/t/t1/v/1/f/00-overview.md"
+    assert_select "nav.tabs", count: 0
+  end
+
   test "layout has theme toggle and app js" do
     get "/"
     assert_select "button#theme-toggle"
@@ -203,7 +254,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_includes t1["class"], "row-bug"
     assert_includes t1.text, "1 BUG"
     assert_includes t1.text, "2 SUSP"
-    assert_includes t1.text, "2 to post"
+    refute_includes t1.text, "to post"
     refute_includes t1.text, "LIKELY"
     pr5 = css_select("table.reviews tbody tr").find { |tr| tr.text.include?("pr5") }
     assert_nil pr5["class"]
@@ -334,7 +385,7 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_select ".side details.usage", text: /validate codex - \$0\.23 failed/
     assert_select ".side details.usage li", text: "degraded"
     assert_select ".side details.usage", text: /agents both/
-    assert_select ".side details.files li.dir", text: /codex\//
+    assert_select ".side details.files summary.dir", text: /codex\//
     assert_select ".side details.files a", text: /02-code-review\.md/, minimum: 2
     get "/"
     t1 = css_select("table.reviews tbody tr").find { |tr| tr.text.include?("t1") }

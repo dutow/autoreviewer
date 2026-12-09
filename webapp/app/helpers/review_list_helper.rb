@@ -20,7 +20,6 @@ module ReviewListHelper
     end
     return tag.span("none", class: "dim") if badges.empty?
 
-    badges << tag.span("#{r.post_count} to post", class: "dim") if r.post_count.to_i > 0
     safe_join(badges, " ")
   end
 
