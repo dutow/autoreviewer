@@ -71,7 +71,7 @@ module ReviewRun
       latest = {}
       Dir.glob(File.join(File.dirname(@vdir), 'v*')).each do |dir|
         v = File.basename(dir)[/\Av(\d+)\z/, 1]&.to_i
-        next unless v
+        next unless v && v <= @version
 
         finding_paths(dir).each do |path|
           f = Finding.parse(path)

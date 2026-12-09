@@ -264,6 +264,16 @@ class FindingsBuildTest < Minitest::Test
     assert_equal 3, data['post']
   end
 
+  def test_history_ignores_later_versions
+    later = File.join(@topic_dir, 'v3', 'findings')
+    FileUtils.mkdir_p(later)
+    h = { 'id' => 'F030', 'title' => 'Later', 'state' => 'open', 'history' => [{ 'v' => 3, 'state' => 'open', 'repro' => 1 }] }
+    File.write(File.join(later, 'F030.md'), "#{YAML.dump(h)}---\nx\n")
+    _, _, md = build
+    refute_includes md, 'F030'
+    assert_includes md, '| Finding | v1 | v2 |'
+  end
+
   def test_non_ascii_with_ascii_default_external
     write_assessment(idea: "ENDORSED -- caf\u00e9")
     finding('F009', state: 'dismissed', dismissed_by: "J\u00f3zsef 2026-11-01")
