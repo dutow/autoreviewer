@@ -96,6 +96,12 @@ class SearchTest < ActionDispatch::IntegrationTest
     refute_includes response.body, "alvherre@x.org"
   end
 
+  test "search box keeps people mode" do
+    get "/search", params: { q: "alvaro", in: "author" }
+    assert_select "form.searchbox input[name=in][value=author]"
+    assert_select "form.searchbox input[placeholder=?]", "Search authors…"
+  end
+
   test "participant is not author" do
     get "/search", params: { q: "bob rev", in: "author" }
     assert_select "table.reviews tbody tr", count: 0
