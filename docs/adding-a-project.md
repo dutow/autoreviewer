@@ -426,6 +426,9 @@ Each batch enqueues `<project> commits <from>..<to>` with at most `max_batch` co
 The queue launches `bin/review-run --commits <project> <from>..<to>`, which runs the `command` (a slash command like `<name>:review-commits`) as one headless session on the refreshed base checkout - no ingest and no build step.
 Commit reviews run on the project's `review.agent` (`all` / `both` pick one agent like `alternate`, switching on a usage limit), claude on opus, have no phases, and log to `state/logs/<project>-commits-<from>-<to>/commits.jsonl` and `state/usage.log`.
 
+Flagged commits are written to `<name>/findings/c<sha>/v1/`.
+The webapp lists `c<hex>` topics of a project with a `commit_review` section as a separate project, `<name>-commits`.
+
 The ledger `<name>/commit-reviews.log` (gitignored) records each reviewed commit: one line per commit, format `<timestamp> <sha> CLEAN|FLAGGED <subject>`.
 The poller's own progress is tracked in `state/poll.state`.
 

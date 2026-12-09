@@ -129,4 +129,40 @@ class IndexerTest < ActiveSupport::TestCase
       assert_equal [["agy", 3, 0, 0, 0]], v2.reload.agent_credits.pluck(*cols)
     end
   end
+
+  test "commit topics indexed under -commits project" do
+    with_reviews_root do |root, dir|
+      ReviewsFixture.commit_change(dir, "alpha/project.yaml", "name: alpha\ncommit_review:\n  command: alpha:x\n")
+      ReviewsFixture.commit_change(dir, "alpha/findings/c0123abcdef/v1/00-commit-review.md", "# Commit\n\nquokka\n")
+      Indexer.new(root: root).run
+      rv = ReviewVersion.find_by!(project: "alpha-commits", topic: "c0123abcdef", version: 1)
+      assert_equal "alpha/findings/c0123abcdef/v1", rv.path
+      refute ReviewVersion.exists?(project: "alpha", topic: "c0123abcdef")
+
+      ReviewsFixture.commit_change(dir, "alpha/findings/c0123abcdef/v1/00-commit-review.md", "# Commit\n\nwombat\n")
+      Indexer.new(root: root).run
+      assert Document.search("wombat").any?
+
+      FileUtils.rm_rf(File.join(dir, "alpha/findings/c0123abcdef"))
+      system("git", "-C", dir, "add", "-A", exception: true)
+      system("git", "-C", dir, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "rm", exception: true)
+      Indexer.new(root: root).run
+      refute ReviewVersion.exists?(topic: "c0123abcdef")
+      assert_empty Document.search("wombat")
+    end
+  end
+
+  test "project yaml change moves indexed commit topics" do
+    with_reviews_root do |root, dir|
+      ReviewsFixture.commit_change(dir, "alpha/findings/c0123abcdef/v1/00-commit-review.md", "# Commit\n")
+      Indexer.new(root: root).run
+      assert ReviewVersion.exists?(project: "alpha", topic: "c0123abcdef")
+
+      ReviewsFixture.commit_change(dir, "alpha/project.yaml", "name: alpha\ncommit_review:\n  command: alpha:x\n")
+      Indexer.new(root: root).run
+      refute ReviewVersion.exists?(project: "alpha", topic: "c0123abcdef")
+      assert ReviewVersion.exists?(project: "alpha-commits", topic: "c0123abcdef")
+    end
+  end
 end

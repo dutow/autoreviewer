@@ -347,6 +347,28 @@ test "dotted project and topic names route" do
   assert_response :success
 end
 
+  test "commit reviews browse as their own project" do
+    ReviewsFixture.commit_change(@reviews_dir, "alpha/project.yaml", "name: alpha\ncommit_review:\n  command: alpha:x\n")
+    ReviewsFixture.commit_change(@reviews_dir, "alpha/findings/c0123abcdef/v1/00-commit-review.md", "# Commit c0123\n")
+    Indexer.new(root: ReviewsRoot.new(path: @reviews_dir)).run
+
+    get "/"
+    assert_select "nav.filters a", text: "alpha-commits"
+    assert_select "td a[href=?]", "/p/alpha-commits/t/c0123abcdef"
+    get "/p/alpha"
+    assert_select "td", { text: /c0123abcdef/, count: 0 }
+    get "/p/alpha-commits"
+    assert_response :success
+    assert_select "td", text: /c0123abcdef/
+    assert_select "td", { text: /\At1\z/, count: 0 }
+    get "/p/alpha-commits/t/c0123abcdef"
+    assert_redirected_to "/p/alpha-commits/t/c0123abcdef/v/1/f/00-commit-review.md"
+    follow_redirect!
+    assert_response :success
+    get "/p/alpha/t/c0123abcdef"
+    assert_response :not_found
+  end
+
   private
 
   def create_bulk(n, project: "bulk")

@@ -42,6 +42,7 @@ class Indexer
   def changed_version_keys(old, new)
     out, status = @root.git("diff", "--name-only", "--no-renames", "#{old}..#{new}")
     return nil unless status.success? # e.g. force push, gc'd sha -> full reindex
+    return nil if out.match?(%r{^[^/]+/project\.yaml$}) # may move topics between projects
 
     out.lines.filter_map { |l|
       m = l.match(%r{\A([^/]+)/findings/([^/]+)/v(\d+)/})
@@ -50,7 +51,8 @@ class Indexer
   end
 
   def reindex_keys(keys)
-    keys.each do |project, topic, version|
+    keys.each do |dir, topic, version|
+      project = @root.project_name_for(dir, topic)
       v = @root.project(project)&.topic(topic)&.version(version)
       v ? index_version(v) : remove_version(project, topic, version)
     end

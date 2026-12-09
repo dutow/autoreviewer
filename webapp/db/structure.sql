@@ -19,6 +19,7 @@ FOREIGN KEY ("review_version_id")
 );
 CREATE UNIQUE INDEX "index_agent_credits_on_review_version_id_and_agent" ON "agent_credits" ("review_version_id", "agent") /*application='Webapp'*/;
 INSERT INTO "schema_migrations" (version) VALUES
+('20261209120000'),
 ('20261203120000'),
 ('20261129120000'),
 ('20261120120000'),
