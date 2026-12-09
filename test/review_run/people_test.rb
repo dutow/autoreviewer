@@ -71,4 +71,9 @@ class PeopleTest < Minitest::Test
     assert_equal %w[C], ReviewRun::People.from_messages(msgs, Time.utc(2026, 2, 1)).map { |p| p['name'] }
     assert_equal %w[A B C], ReviewRun::People.from_messages(msgs, nil).map { |p| p['name'] }
   end
+
+  def test_poster_normalized
+    msgs = [{ 'created_at' => '2026-01-01T00:00:00Z', 'sender' => { 'name' => 'P', 'email' => nil, 'x' => 1 } }]
+    assert_equal({ 'name' => 'P' }, ReviewRun::People.poster(msgs, 1))
+  end
 end

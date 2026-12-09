@@ -97,7 +97,7 @@ module ReviewRun
     def poster(messages, version)
       return nil if version < 1
 
-      messages[version - 1]&.dig('sender')
+      normalize(messages[version - 1]&.dig('sender'))
     end
 
     def from_commit(name, email, body)
