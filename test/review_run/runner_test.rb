@@ -17,7 +17,7 @@ class RunnerTest < Minitest::Test
   FAKE_AGY = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-agy')
   CLI = File.join(ROOT, 'bin', 'review-run')
   ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE ANTHROPIC_API_KEY OPENAI_API_KEY CODEX_API_KEY
-                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX REVIEW_BIN].freeze
+                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX REVIEW_BIN STUB_COMMIT_PEOPLE].freeze
   API_WARNING = 'WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key'.freeze
   OUT_REL = 'p/findings/t1/v2'.freeze
 
@@ -53,6 +53,16 @@ class RunnerTest < Minitest::Test
     File.write(stub, <<~RB)
       #!/usr/bin/env ruby
       require 'json'
+      require 'fileutils'
+      if ARGV.include?('--commit-people')
+        exit 0 unless ENV['STUB_COMMIT_PEOPLE'] == '1'
+        dir = File.join(File.dirname(ARGV[ARGV.index('--project') + 1]), 'findings', 'c1', 'v1')
+        FileUtils.mkdir_p(dir)
+        File.write(File.join(dir, 'metadata.json'), JSON.generate('authors' => []) + "\\n")
+        puts "findings-metadata: wrote \#{File.join(dir, 'metadata.json')}"
+        puts "findings-metadata: wrote /elsewhere/metadata.json"
+        exit 0
+      end
       dir = File.join(File.dirname(ARGV[1]), 'findings', ARGV[2], 'v2')
       File.write(File.join(dir, 'metadata.json'), JSON.generate('stub' => true) + "\\n")
     RB
@@ -482,6 +492,14 @@ class RunnerTest < Minitest::Test
                  e.values_at('project', 'topic', 'version', 'route', 'phase', 'model', 'status', 'cost_usd')
     assert File.exist?(File.join(@state, 'logs', 'p-commits-abcdef1-1234567', 'commits.jsonl'))
     refute File.exist?(File.join(@ws, 'p', 'findings'))
+  end
+
+  def test_commits_fill_people
+    setup_commits
+    ENV['STUB_COMMIT_PEOPLE'] = '1'
+    assert run_commits, output
+    assert_equal 'review(commits): people (runner)', git('log', '-1', '--format=%s').strip
+    assert_includes git('ls-files').split, 'p/findings/c1/v1/metadata.json'
   end
 
   def commits_agent(review)

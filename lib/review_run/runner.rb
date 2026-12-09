@@ -132,6 +132,7 @@ module ReviewRun
       fails = ['every agent long-limited, batch not reviewed'] if results.all?(:skipped)
       return fail_review(project, window.delete_prefix("#{project}-"), fails.join('; ')) if fails.any?
 
+      fill_commit_people(project)
       say "=== commit review #{project} #{range} done"
       true
     rescue StandardError => e
@@ -940,6 +941,19 @@ module ReviewRun
       say "WARNING: #{name} failed (continuing)" unless st.success?
     rescue SystemCallError => e
       say "WARNING: #{name}: #{e.message}"
+    end
+
+    def fill_commit_people(project)
+      yaml = File.join(project_dir(project), 'project.yaml')
+      out, st = Open3.capture2e(File.join(@base_dir, 'bin', 'findings-metadata'), '--commit-people', '--project', yaml)
+      out.each_line { |l| @out.print "  #{l}" }
+      return say 'WARNING: findings-metadata --commit-people failed (continuing)' unless st.success?
+
+      prefix = "#{@workspace_dir}/"
+      paths = out.scan(/^findings-metadata: wrote (.+)$/).flatten.select { |p| p.start_with?(prefix) }
+      commit(paths.map { |p| p.delete_prefix(prefix) }, 'review(commits): people (runner)')
+    rescue SystemCallError => e
+      say "WARNING: findings-metadata --commit-people: #{e.message}"
     end
 
     def log_usage(rv, phase, status, result, agent: rv.agent, model: rv.agents.model(agent, phase))
