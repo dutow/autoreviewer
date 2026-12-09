@@ -739,13 +739,33 @@ class FindingsMetadataTest < Minitest::Test
       before = File.read(v1)
       calls = 0
       fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { calls += 1; nil }, pause: -> {})
-      capture_io { fm.backfill_people(only: /\At9\z/) }
+      capture_io { fm.backfill_people }
       assert_equal before, File.read(v1)
-      assert_equal 1, calls
+      assert_equal 1, calls, 'only v2 is unfilled; fetch fails'
       calls = 0
       File.delete(File.join(File.dirname(v1), '..', 'v2', 'metadata.json'))
       capture_io { assert_equal [], fm.backfill_people }
       assert_equal 0, calls
+    end
+  end
+
+  def test_backfill_people_skips_bad_metadata_and_continues
+    Dir.mktmpdir do |dir|
+      v1, v2 = people_versions(dir)
+      File.write(v1, '{"topic": ')
+      File.write(v2, '[1]')
+      pdir = File.join(dir, 'postgres')
+      good = File.join(pdir, 'findings', 't9', 'v3', 'metadata.json')
+      write_json(good, 'topic' => 't9', 'version' => 3)
+      FileUtils.mkdir_p(File.join(File.dirname(good), 'patches'))
+      File.write(File.join(File.dirname(good), 'patches', '0001-x.patch'),
+                 "From abc Mon Sep 17 00:00:00 2001\nFrom: P <p@x>\nSubject: [PATCH] x\n\nm\n---\n")
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { '{"messages":[]}' }, pause: -> {})
+      _, err = capture_io { assert_equal [good], fm.backfill_people }
+      assert_equal '{"topic": ', File.read(v1)
+      assert_equal '[1]', File.read(v2)
+      assert_match(/v1/, err)
+      assert_match(/v2/, err)
     end
   end
 
