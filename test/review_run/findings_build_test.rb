@@ -88,10 +88,10 @@ class FindingsBuildTest < Minitest::Test
 
   def test_postable_order
     _, _, md = build
-    assert_equal %w[Title\ F001 Title\ F002 Title\ F003], md.scan(/^### \d\. (Title F\d+)/).flatten
-    assert_includes md, '### 1. Title F001 (new, reproduced, unposted since v1) (Found by: claude)'
-    assert_includes md, '### 2. Title F002 (new, from the hunk) (Found by: claude, codex)'
-    assert_includes md, '### 3. Title F003 (new, design question) (Found by: codex)'
+    assert_equal %w[Title\ F001 Title\ F002 Title\ F003], md.scan(/^### \d\. F\d+: (Title F\d+)/).flatten
+    assert_includes md, '### 1. F001: Title F001 (new, reproduced, unposted since v1) (Found by: claude)'
+    assert_includes md, '### 2. F002: Title F002 (new, from the hunk) (Found by: claude, codex)'
+    assert_includes md, '### 3. F003: Title F003 (new, design question) (Found by: codex)'
     assert_includes md, 'Post text F001.'
     assert_includes md, 'Intro paragraph.'
     refute_includes md, 'More.'
@@ -100,7 +100,7 @@ class FindingsBuildTest < Minitest::Test
   def test_design_first_when_idea_unsettled
     write_assessment(idea: 'UNSETTLED -- unclear')
     _, _, md = build
-    assert_equal %w[Title\ F003 Title\ F001 Title\ F002], md.scan(/^### \d\. (Title F\d+)/).flatten
+    assert_equal %w[Title\ F003 Title\ F001 Title\ F002], md.scan(/^### \d\. F\d+: (Title F\d+)/).flatten
   end
 
   def test_post_line_generated
@@ -137,6 +137,9 @@ class FindingsBuildTest < Minitest::Test
      '## Test Cases Written', '## History', '## Statistics'].each { |s| assert_includes md, s }
     assert_includes md, 'tests/F001.sh'
     assert_includes md, 'tom 2026-11-01'
+    assert_includes md, '- F004: NITPICK Title F004 (b.c:9)'
+    assert_includes md, '- F006: Title F006 (tom 2026-11-01)'
+    assert_includes md, '- F005: Title F005'
     assert_match(/\A[\x00-\x7F]*\z/, md)
   end
 
@@ -218,7 +221,7 @@ class FindingsBuildTest < Minitest::Test
     (Dir.glob(File.join(@vdir, 'findings', '*.md')) - keep).each { |f| File.delete(f) }
   end
 
-  def titles(md) = md.scan(/^### \d+\. (Title F\d+)/).flatten
+  def titles(md) = md.scan(/^### \d+\. F\d+: (Title F\d+)/).flatten
 
   def test_design_first_on_poc_or_wip_and_anchored_verdict
     write_assessment(idea: 'ENDORSED -- but PoC only')
@@ -266,7 +269,7 @@ class FindingsBuildTest < Minitest::Test
     assert_includes warnings, 'F010: missing state, using open'
     assert_includes warnings, 'F010: missing first_seen, using 2'
     assert_includes warnings, 'F011: missing post, using FYI'
-    assert_includes md, '### 3. Bare (new, from the hunk)'
+    assert_includes md, '### 3. F010: Bare (new, from the hunk)'
     assert_includes md, 'Post me.'
     f = data['findings'].find { |x| x['id'] == 'F011' }
     assert_equal %w[open FYI code], f.values_at('state', 'post', 'kind')
@@ -279,8 +282,8 @@ class FindingsBuildTest < Minitest::Test
     finding('F012', first_seen: 1, verified: 'reading', list: 'posted')
     _, _, md = build
     assert_equal ['Title F011', 'Title F010', 'Title F012'], titles(md)
-    assert_includes md, '### 1. Title F011 (new, from the hunk, unposted since v1)'
-    assert_includes md, '### 3. Title F012 (new, from the hunk) '
+    assert_includes md, '### 1. F011: Title F011 (new, from the hunk, unposted since v1)'
+    assert_includes md, '### 3. F012: Title F012 (new, from the hunk) '
   end
 
   def test_numeric_id_order_singular_and_blank_post

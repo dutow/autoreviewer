@@ -226,7 +226,7 @@ module ReviewRun
       parts = [f['origin'] || 'new', kind]
       parts << "unposted since v#{f['first_seen']}" if carried_unposted?(f)
       by = f.found_by.empty? ? '' : " (Found by: #{f.found_by.join(', ')})"
-      "#{f['title']} (#{parts.join(', ')})#{by}"
+      "#{f['id']}: #{f['title']} (#{parts.join(', ')})#{by}"
     end
 
     def post_text(f)
@@ -263,18 +263,20 @@ module ReviewRun
     end
 
     def fyi_line(f)
-      line = [f['severity'], f['title']].compact.join(' ')
+      line = "#{f['id']}: #{[f['severity'], f['title']].compact.join(' ')}"
       f['location'] ? "#{line} (#{f['location']})" : line
     end
 
     def dismissed_section
       bullet_section('Dismissed', @findings.select { |f| f['state'] == 'dismissed' }) do |f|
-        "#{f['title']} (#{f['dismissed_by'] || 'by the list'})"
+        "#{f['id']}: #{f['title']} (#{f['dismissed_by'] || 'by the list'})"
       end
     end
 
     def withdrawn_section
-      bullet_section('Withdrawn Findings', @findings.select { |f| f['state'] == 'withdrawn' }) { |f| f['title'] }
+      bullet_section('Withdrawn Findings', @findings.select { |f| f['state'] == 'withdrawn' }) do |f|
+        "#{f['id']}: #{f['title']}"
+      end
     end
 
     def bullet_section(title, items)
