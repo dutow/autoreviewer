@@ -100,6 +100,26 @@ class ReviewQueuePauseTest < Minitest::Test
     assert held('p commits a..b').first
   end
 
+  def commit_project(agents)
+    project('p', "  route: findings\n  agent: all\n  primary: agy\n  max_paused: 1\n" \
+                 "commit_review:\n  command: p:rc\n  agents: #{agents}\n")
+  end
+
+  def test_commit_agents_held_by_short_not_by_long
+    commit_project('[claude, agy]')
+    @codex.set(@short, by: 'x')
+    refute held('p commits a..b').first
+    @claude.set(@long, by: 'x')
+    refute held('p commits a..b').first
+    @claude.set(@now + 3600, by: 'x')
+    assert held('p commits a..b').first
+    @claude.clear
+    ReviewRun::Pause.for(@state, 'agy').set(@long, by: 'x')
+    refute held('p commits a..b').first
+    @claude.set(@long, by: 'x')
+    assert held('p commits a..b').first
+  end
+
   def test_commit_batch_all_held_only_when_pool_paused
     project('p', "  route: single\n  agent: all\n")
     @claude.set(@long, by: 'x')

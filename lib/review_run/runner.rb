@@ -45,9 +45,10 @@ module ReviewRun
 
     # agent: the one running now, phases run on it; a usage limit may switch it
     # refused: agents whose provider refused this review's content
+    # skip_long: give up instead of waiting once the agent is long-limited
     Review = Struct.new(:project, :topic, :version, :route, :yaml, :manifest, :phases,
                         :outdir, :prev_dir, :window, :agents, :agent, :refused, :format, :triage,
-                        keyword_init: true)
+                        :skip_long, keyword_init: true)
     CommitPhase = Struct.new(:name, :model, :effort)
 
     # agent: force one agent for every run, no switching
@@ -120,21 +121,16 @@ module ReviewRun
       window = "#{project}-commits-#{from[0, 7]}-#{to[0, 7]}"
       path = commit_command_path(project)
       begin
-        agents = Agents::Config.single_run(YAML.safe_load_file(File.join(project_dir(project), 'project.yaml')))
+        agents = Agents::Config.commits(YAML.safe_load_file(File.join(project_dir(project), 'project.yaml')))
       rescue Agents::ConfigError => e
         raise RunError, "#{project}/project.yaml: #{e.message}"
       end
-      rv = Review.new(project: project, topic: range, version: nil, route: 'commits', window: window,
-                      agents: agents, refused: [])
-      rv.agent = pick_agent(rv, nil)
-      phase = CommitPhase.new('commits', 'opus', nil)
-      prompt = Prompt.render_command(path: path, args: range)
-      log = File.join(@state_dir, 'logs', window, 'commits.jsonl')
-      say "=== commit review #{project} #{range}, #{agent_desc(rv)}, model #{rv.agents.model(rv.agent, phase)}"
-      _started, result, status, reason = run_past_limit(rv, phase, log) { prompt }
-      reason ||= session_failure(rv.agent, result, status)
-      log_usage(rv, phase, reason ? 'failed' : 'ok', result)
-      return fail_review(project, window.delete_prefix("#{project}-"), reason) if reason
+      each = !@forced && agents.multi?
+      runs = each ? agents.pool.map { |a| agents.solo(a) } : [agents]
+      results = runs.map { |cfg| commit_run(project, range, window, path, cfg, each) }
+      fails = results.grep(String)
+      fails = ['every agent long-limited, batch not reviewed'] if results.all?(:skipped)
+      return fail_review(project, window.delete_prefix("#{project}-"), fails.join('; ')) if fails.any?
 
       say "=== commit review #{project} #{range} done"
       true
@@ -403,6 +399,34 @@ module ReviewRun
       @forced || Agents::NAMES.include?(rv.agents.mode)
     end
 
+    # each: one of several agents reviewing the batch, skipped while long-limited;
+    # failure reason, :skipped, or nil when done
+    def commit_run(project, range, window, path, agents, each)
+      rv = Review.new(project: project, topic: range, version: nil, route: 'commits', window: window,
+                      agents: agents, refused: [], skip_long: each)
+      rv.agent = pick_agent(rv, nil)
+      phase = CommitPhase.new('commits', 'opus', nil)
+      return skip_commits(rv, phase) if each && @pauses[rv.agent].long?(@clock.call)
+
+      log = File.join(@state_dir, 'logs', window, each ? "commits-#{rv.agent}.jsonl" : 'commits.jsonl')
+      say "=== commit review #{project} #{range}, #{agent_desc(rv)}, model #{rv.agents.model(rv.agent, phase)}"
+      _started, result, status, reason = run_past_limit(rv, phase, log) do
+        Prompt.render_command(path: path, args: range, agent: rv.agent)
+      end
+      return skip_commits(rv, phase) if reason == DISCOVERY_SKIP
+
+      reason ||= session_failure(rv.agent, result, status)
+      log_usage(rv, phase, reason ? 'failed' : 'ok', result)
+      reason && (each ? "#{rv.agent}: #{reason}" : reason)
+    end
+
+    def skip_commits(rv, phase)
+      t = @pauses[rv.agent].until_time
+      say "#{rv.agent} long-limited#{" until #{fmt_time(t)}" if t}, commit review skipped"
+      log_usage(rv, phase, 'skipped', nil)
+      :skipped
+    end
+
     def commit_command_path(project)
       yaml = File.join(project_dir(project), 'project.yaml')
       raise RunError, "project.yaml not found: #{yaml}" unless File.exist?(yaml)
@@ -555,6 +579,7 @@ module ReviewRun
                       started_at: started, agent: rv.agent)
           usage.write
         end
+        return [started, result, status, DISCOVERY_SKIP] if rv.skip_long && @pauses[rv.agent].long?(@clock.call)
         next if switch_agent(rv) || multi_dropped?(rv, phase, until_t)
 
         notified ||= notify_long_limit(rv, until_t)

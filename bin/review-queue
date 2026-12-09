@@ -127,7 +127,7 @@ class ReviewQueue
     project, kind, = parse_entry(line)
     return nil if kind == :invalid
     config, = load_project(project)
-    return ReviewRun::Agents::Config.single_run(config) if kind == :commits
+    return ReviewRun::Agents::Config.commits(config) if kind == :commits
 
     review = (config || {})['review'] || {}
     ReviewRun::Agents::Config.from_project(config, route: (review['route'] || 'full').to_s)

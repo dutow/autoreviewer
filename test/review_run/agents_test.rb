@@ -41,6 +41,28 @@ class AgentsTest < Minitest::Test
     assert_raises(ReviewRun::Agents::ConfigError) { cfg({ 'agent' => 'gemini' }, route: nil) }
   end
 
+  def commits(review, agents)
+    cr = { 'command' => 'p:rc' }
+    cr['agents'] = agents if agents
+    ReviewRun::Agents::Config.commits('review' => review, 'commit_review' => cr)
+  end
+
+  def test_commits_agents
+    c = commits({ 'agent' => 'all', 'primary' => 'agy', 'discovery_on' => %w[major], 'max_paused' => 1 }, nil)
+    assert_equal ['alternate', %w[claude codex agy]], [c.mode, c.pool]
+    c = commits({ 'agent' => 'all', 'primary' => 'agy', 'discovery_on' => %w[major], 'max_paused' => 1,
+                  'agy' => { 'model' => 'm' } }, %w[agy claude])
+    assert_equal ['all', %w[claude agy], 0], [c.mode, c.pool, c.max_paused]
+    solo = c.solo('agy')
+    assert_equal ['agy', %w[agy]], [solo.mode, solo.pool]
+    assert_equal 'm', solo.model('agy', phase(model: 'opus'))
+    assert_equal ['agy', %w[agy]], [commits({ 'agent' => 'claude' }, %w[agy]).mode, commits({}, %w[agy]).pool]
+    [[], 'claude', %w[claude gemini]].each do |bad|
+      e = assert_raises(ReviewRun::Agents::ConfigError) { commits({}, bad) }
+      assert_includes e.message, 'commit_review.agents'
+    end
+  end
+
   def test_error_names_key
     e = assert_raises(ReviewRun::Agents::ConfigError) { cfg('agent' => 'gemini') }
     assert_includes e.message, 'review.agent'

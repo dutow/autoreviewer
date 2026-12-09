@@ -5,6 +5,7 @@ require 'json'
 require 'open3'
 require 'stringio'
 require 'yaml'
+require 'digest'
 
 require_relative '../../lib/review_run/runner'
 require_relative '../../lib/review_run/finding'
@@ -503,6 +504,83 @@ class RunnerTest < Minitest::Test
     assert run_commits(clock: -> { NOW }), output
     assert_equal %w[agy], agents_of(calls)
     assert_equal %w[commits], calls.map { |c| c['phase'] }
+  end
+
+  def commits_each(review = { 'route' => 'findings', 'agent' => 'all', 'primary' => 'agy' })
+    commits_agent(review)
+    yaml = File.join(@ws, 'p', 'project.yaml')
+    cfg = YAML.safe_load_file(yaml)
+    cfg['commit_review']['agents'] = %w[agy claude]
+    File.write(yaml, YAML.dump(cfg))
+    File.write(File.join(@ws, '.claude', 'commands', 'ns', 'rev.md'), "Review $ARGUMENTS as $AGENT\n")
+  end
+
+  def prompt_sha(agent)
+    Digest::SHA256.hexdigest("Review #{RANGE} as #{agent}\n")
+  end
+
+  def test_commits_each_agent_reviews_batch
+    commits_each
+    assert run_commits, output
+    assert_equal %w[claude agy], agents_of(calls)
+    assert_equal [prompt_sha('agy')], calls.select { |c| c['agent'] == 'agy' }.map { |c| c['prompt_sha'] }
+    assert_equal [%w[claude opus ok], %w[agy gemini-4-neon ok]],
+                 usage_log.map { |e| e.values_at('agent', 'model', 'status') }
+    logs = File.join(@state, 'logs', 'p-commits-abcdef1-1234567')
+    assert_equal %w[commits-agy.jsonl commits-claude.jsonl], Dir.children(logs).sort
+  end
+
+  def test_commits_each_skips_long_limited_agent
+    commits_each
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + 86_400, by: 'other')
+    assert run_commits(clock: -> { NOW }), output
+    assert_equal %w[agy], agents_of(calls)
+    assert_equal [%w[claude skipped], %w[agy ok]], usage_log.map { |e| e.values_at('agent', 'status') }
+    assert_includes output, 'claude long-limited until'
+  end
+
+  def test_commits_each_all_long_limited_fails
+    commits_each
+    ReviewRun::Pause.for(@state, 'claude').set(NOW + 86_400, by: 'other')
+    ReviewRun::Pause.for(@state, 'agy').set(NOW + 86_400, by: 'other')
+    refute run_commits(clock: -> { NOW }), output
+    assert_empty calls
+    assert_includes output, 'FAILED: every agent long-limited'
+  end
+
+  def test_commits_each_skips_agent_long_limited_mid_run
+    commits_each
+    plan('commits' => { 'limit_first' => true, 'limit_agent' => 'claude', 'limit_text' => LIMIT_TEXT,
+                        'limit_event' => LIMIT_EVENT.merge('resetsAt' => LIMIT_EPOCH + 86_400) })
+    assert run_commits(clock: -> { NOW }), output
+    assert_equal %w[claude agy], agents_of(calls)
+    assert_equal [%w[claude limit], %w[claude skipped], %w[agy ok]],
+                 usage_log.map { |e| e.values_at('agent', 'status') }
+    assert_empty @slept
+  end
+
+  def test_commits_each_waits_short_limit
+    commits_each
+    plan('commits' => { 'limit_first' => true, 'limit_agent' => 'claude', 'limit_text' => LIMIT_TEXT,
+                        'limit_event' => LIMIT_EVENT })
+    assert run_commits(clock: -> { NOW }), output
+    assert_equal %w[claude claude agy], agents_of(calls)
+    assert_equal [1120], @slept
+  end
+
+  def test_commits_each_failure_still_runs_others
+    commits_each
+    plan('commits' => { 'fail_text' => 'boom', 'fail_agent' => 'agy' })
+    refute run_commits, output
+    assert_equal %w[claude agy], agents_of(calls)
+    assert_equal [%w[claude ok], %w[agy failed]], usage_log.map { |e| e.values_at('agent', 'status') }
+    assert_match(/FAILED: agy: agy error/, output)
+  end
+
+  def test_commits_forced_agent_runs_once
+    commits_each
+    assert run_commits(agent: 'codex'), output
+    assert_equal %w[codex], agents_of(calls)
   end
 
   def test_commits_alternate_switches_on_limit

@@ -48,8 +48,9 @@ module ReviewRun
       "#{header(phase, ctx)}\n#{text}"
     end
 
-    def self.render_command(path:, args:)
-      body(path).gsub('$ARGUMENTS') { args }
+    def self.render_command(path:, args:, agent: nil)
+      text = body(path).gsub('$ARGUMENTS') { args }
+      agent ? text.gsub('$AGENT') { agent } : text
     end
 
     def self.body(path)

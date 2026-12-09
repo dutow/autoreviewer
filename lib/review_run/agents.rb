@@ -44,7 +44,27 @@ module ReviewRun
         new(review, nil)
       end
 
+      # commit batches: commit_review.agents each review every batch, without it one run like single_run.
+      # Held like all with max_paused 0: waits for a short pause, goes on without a long-paused agent
+      def self.commits(config)
+        config ||= {}
+        list = config.dig('commit_review', 'agents')
+        return single_run(config) if list.nil?
+
+        unless list.is_a?(Array) && !list.empty? && (list.map(&:to_s) - NAMES).empty?
+          raise ConfigError, "commit_review.agents: expected a non-empty list of #{NAMES.join(', ')}"
+        end
+
+        review = config['review'] || {}
+        names = NAMES & list.map(&:to_s)
+        return new(review.merge('agent' => names.first), nil) if names.size == 1
+
+        new(review.merge('agent' => 'all', 'agents' => names, 'primary' => names.first, 'max_paused' => 0)
+                  .except('discovery_on'), nil)
+      end
+
       def initialize(review, route)
+        @review = review
         @mode = (review['agent'] || 'claude').to_s
         unless MODES.include?(@mode)
           raise ConfigError, "review.agent: unknown '#{@mode}' (expected #{MODES.join(', ')})"
@@ -69,6 +89,11 @@ module ReviewRun
 
       def multi?
         MULTI.include?(@mode)
+      end
+
+      # same per-agent settings, mode one agent
+      def solo(agent)
+        Config.new(@review.merge('agent' => agent), nil)
       end
 
       def secondaries
