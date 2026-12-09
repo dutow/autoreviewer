@@ -12,7 +12,7 @@ class FindingsMetadataTest < Minitest::Test
 
   def with_workspace
     Dir.mktmpdir do |dir|
-      yield FindingsMetadata.new(base_dir: dir, now: NOW), dir
+      yield FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil }), dir
     end
   end
 
@@ -222,6 +222,92 @@ class FindingsMetadataTest < Minitest::Test
 
       data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't1')))
       assert_equal '2026-01-01T00:00:00Z', data['reviewed_at']
+    end
+  end
+
+  def people_topic(dir, from)
+    pdir = write_project(dir, 'postgres', "name: postgres\n")
+    write_json(File.join(pdir, 'review', 't5', 'metadata.json'), 'version' => 2)
+    msg = ->(id, n, e) { { 'id' => id, 'created_at' => '2026-07-01T10:00:00Z', 'sender' => { 'name' => n, 'email' => e } } }
+    write_json(File.join(pdir, 'review', 't5', '.hackorum', 'messages.json'),
+               'messages' => [msg.call(1, 'A', 'a@x'), msg.call(2, 'B', 'b@x')])
+    patches = File.join(pdir, 'findings', 't5', 'v2', 'patches')
+    FileUtils.mkdir_p(patches)
+    File.write(File.join(patches, '0001-x.patch'),
+               "From abc Mon Sep 17 00:00:00 2001\nFrom: #{from}\nSubject: [PATCH] x\n\nmsg\n---\n")
+    pdir
+  end
+
+  def test_write_topic_people_from_hackorum
+    with_workspace do |fm, dir|
+      pdir = people_topic(dir, 'C <c@x>')
+      data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't5')))
+      assert_equal [{ 'name' => 'C', 'email' => 'c@x' }], data['authors']
+      assert_equal %w[A B], data['participants'].map { |p| p['name'] }
+    end
+  end
+
+  def test_write_topic_hackorum_only_uses_poster
+    with_workspace do |fm, dir|
+      pdir = people_topic(dir, 'hackorum <git@hackorum.dev>')
+      data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't5')))
+      assert_equal [{ 'name' => 'B', 'email' => 'b@x' }], data['authors']
+    end
+  end
+
+  def test_rewrite_keeps_people
+    with_workspace do |_, dir|
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil })
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      write_json(File.join(pdir, 'review', 't5', 'metadata.json'), 'version' => 1)
+      vdir = File.join(pdir, 'findings', 't5', 'v1')
+      write_json(File.join(vdir, 'metadata.json'), 'authors' => [{ 'name' => 'Z' }])
+      data = JSON.parse(File.read(fm.write_topic(File.join(pdir, 'project.yaml'), 't5')))
+      assert_equal [{ 'name' => 'Z' }], data['authors']
+    end
+  end
+
+  def test_people_for_pr_discussion
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'psp', "name: psp\nsource: o/r\n")
+      vdir = File.join(pdir, 'findings', 'pr7', 'v1')
+      FileUtils.mkdir_p(vdir)
+      File.write(File.join(vdir, 'discussion.txt'), <<~TXT)
+        PR #7: title
+        Author: alice
+
+        --- bob (2026-01-01) ---
+        hi
+
+        --- carol (2026-01-02) ---
+        hi
+
+        --- dave (2026-01-03) ---
+        hi
+      TXT
+      people = fm.people_for(pdir, 'pr7', vdir, 1, NOW)
+      assert_equal %w[alice], people['authors'].map { |p| p['name'] }
+      assert_equal %w[alice bob carol dave], people['participants'].map { |p| p['name'] }
+    end
+  end
+
+  def test_people_for_commit
+    with_workspace do |fm, dir|
+      pdir = write_project(dir, 'postgres', "name: postgres\n")
+      repo = File.join(pdir, 'master')
+      FileUtils.mkdir_p(repo)
+      env = { 'GIT_AUTHOR_NAME' => 'Tom Lane', 'GIT_AUTHOR_EMAIL' => 't@x',
+              'GIT_COMMITTER_NAME' => 'Tom Lane', 'GIT_COMMITTER_EMAIL' => 't@x' }
+      system('git', '-C', repo, 'init', '-q', exception: true)
+      system(env, 'git', '-C', repo, 'commit', '-q', '--allow-empty', '-m',
+             "fix\n\nAuthor: shihao zhong <s@x>\n", exception: true)
+      sha = `git -C #{repo} rev-parse HEAD`.strip
+      vdir = File.join(pdir, 'findings', "c#{sha[0, 12]}", 'v1')
+      write_json(File.join(vdir, 'metadata.json'),
+                 'source_url' => "https://git.postgresql.org/cgit/postgresql.git/commit/?id=#{sha}")
+      people = fm.people_for(pdir, "c#{sha[0, 12]}", vdir, 1, NOW)
+      assert_equal [{ 'name' => 'shihao zhong', 'email' => 's@x' }], people['authors']
+      assert_equal [], people['participants']
     end
   end
 
@@ -596,7 +682,7 @@ class FindingsMetadataTest < Minitest::Test
 
   def test_backfill_credits_cli
     Dir.mktmpdir do |dir|
-      fm = FindingsMetadata.new(base_dir: dir, now: NOW)
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: ->(_) { nil })
       v = version_dir(dir, validated: CREDIT_MD, usage: usage_of(%w[review claude]))
       v1 = File.join(dir, 'postgres', 'findings', 't1', 'v1')
       FileUtils.mkdir_p(v1)

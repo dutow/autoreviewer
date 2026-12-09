@@ -19,6 +19,7 @@ require 'open3'
 require 'net/http'
 require 'cgi'
 require_relative '../lib/review_run/credits'
+require_relative '../lib/review_run/people'
 
 class FindingsMetadata
   def initialize(base_dir:, now: nil, http: nil)
@@ -38,6 +39,9 @@ class FindingsMetadata
     vdir = File.join(project_dir, 'findings', topic, "v#{version}")
     return warn_skip("#{topic}: findings dir #{vdir} missing") unless Dir.exist?(vdir)
 
+    existing = read_json(File.join(vdir, 'metadata.json'))
+    reviewed_at = Time.parse(existing['reviewed_at'] || now_iso)
+    sources['people'] = people_for(project_dir, topic, vdir, version.to_i, reviewed_at)
     out = write_version_dir(vdir, project, topic, version.to_i, sources)
     write_credits(vdir)
     out
@@ -111,6 +115,32 @@ class FindingsMetadata
     end
     puts "backfill-credits: wrote #{count} findings files"
     count
+  end
+
+  # {'authors' =>, 'participants' =>}, nil when a needed source is unavailable
+  def people_for(project_dir, topic, vdir, version, reviewed_at)
+    if topic.match?(/\Ac\h+\z/)
+      commit_people(project_dir, topic, vdir)
+    elsif (text = pr_discussion(project_dir, topic, vdir))
+      authors, participants = ReviewRun::People.from_pr_discussion(text)
+      { 'authors' => authors, 'participants' => participants }
+    elsif topic =~ /\At(\d+)\z/
+      list_people(project_dir, topic, vdir, version, reviewed_at, Regexp.last_match(1))
+    else
+      { 'authors' => [], 'participants' => [] }
+    end
+  end
+
+  def fetch_messages(numeric)
+    @messages_cache ||= {}
+    return @messages_cache[numeric] if @messages_cache.key?(numeric)
+
+    url = "https://hackorum.dev/topics/#{numeric}/messages"
+    body = @http ? @http.call(url) : fetch_page(url)
+    messages = body && JSON.parse(body)['messages']
+    @messages_cache[numeric] = messages.is_a?(Array) ? messages : nil
+  rescue JSON::ParserError, TypeError
+    @messages_cache[numeric] = nil
   end
 
   SEVERITIES = %w[BUG LIKELY_BUG SUSPICIOUS RISKY NITPICK TYPO].freeze
@@ -268,11 +298,44 @@ class FindingsMetadata
 
   private
 
-  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at].freeze
+  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at authors participants].freeze
 
   def canonical(data)
     ordered = KEY_ORDER.each_with_object({}) { |k, h| h[k] = data[k] unless data[k].nil? }
     ordered.merge(data.reject { |k, _| KEY_ORDER.include?(k) })
+  end
+
+  def commit_people(project_dir, topic, vdir)
+    url = read_json(File.join(vdir, 'metadata.json'))['source_url'].to_s
+    sha = url[/[?&]id=(\h{7,40})/, 1] || topic[1..]
+    out, status = Open3.capture2('git', '-C', File.join(project_dir, 'master'), 'log', '-1',
+                                 '--format=%an%x00%ae%x00%B', sha, err: File::NULL)
+    return nil unless status.success?
+
+    name, email, body = out.split("\0", 3)
+    { 'authors' => ReviewRun::People.from_commit(name, email, body), 'participants' => [] }
+  end
+
+  def pr_discussion(project_dir, topic, vdir)
+    [File.join(vdir, 'discussion.txt'), File.join(project_dir, 'review', topic, 'discussion.txt')].each do |f|
+      text = File.file?(f) ? File.read(f, encoding: 'UTF-8').scrub : nil
+      return text if text&.start_with?('PR #')
+    end
+    nil
+  end
+
+  def list_people(project_dir, topic, vdir, version, reviewed_at, numeric)
+    hack = File.join(project_dir, 'review', topic, '.hackorum')
+    files = Dir.glob(File.join(vdir, 'patches', '*.patch')).sort
+    files = Dir.glob(File.join(hack, '*.patch')).sort if files.empty?
+    texts = files.map { |f| File.read(f, encoding: 'UTF-8').scrub }
+    mfile = File.join(hack, 'messages.json')
+    messages = File.file?(mfile) ? read_json(mfile)['messages'] : fetch_messages(numeric)
+    return nil unless messages.is_a?(Array)
+
+    people = ReviewRun::People
+    authors = people.hackorum_only?(texts) ? [people.poster(messages, version)].compact : people.from_patches(texts)
+    { 'authors' => authors, 'participants' => people.from_messages(messages, reviewed_at) }
   end
 
   def fetch_title(url)
@@ -315,7 +378,9 @@ class FindingsMetadata
       'hackorum_url' => sources['hackorum_url'] || existing['hackorum_url'],
       'head_commit' => sources['head_commit'] || existing['head_commit'],
       'base_commit' => sources['base_commit'] || existing['base_commit'],
-      'reviewed_at' => existing['reviewed_at'] || sources['reviewed_at'] || now_iso
+      'reviewed_at' => existing['reviewed_at'] || sources['reviewed_at'] || now_iso,
+      'authors' => sources.dig('people', 'authors') || existing['authors'],
+      'participants' => sources.dig('people', 'participants') || existing['participants']
     }.compact
     File.write(out, JSON.pretty_generate(data) + "\n")
     puts "findings-metadata: wrote #{out}"
