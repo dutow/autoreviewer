@@ -89,7 +89,7 @@ class FindingsBuildTest < Minitest::Test
   def test_postable_order
     _, _, md = build
     assert_equal %w[Title\ F001 Title\ F002 Title\ F003], md.scan(/^### \d\. F\d+: (Title F\d+)/).flatten
-    assert_includes md, '### 1. F001: Title F001 (new, reproduced, unposted since v1) (Found by: claude)'
+    assert_includes md, '### 1. F001: Title F001 (new, reproduced, since v1) (Found by: claude)'
     assert_includes md, '### 2. F002: Title F002 (new, from the hunk) (Found by: claude, codex)'
     assert_includes md, '### 3. F003: Title F003 (new, design question) (Found by: codex)'
     assert_includes md, 'Post text F001.'
@@ -105,7 +105,7 @@ class FindingsBuildTest < Minitest::Test
 
   def test_post_line_generated
     _, _, md = build
-    assert_match(/\A# Review Summary: t1 v2\n\n\*\*Post:\*\* yes, 3 points\n\*\*Idea verdict:\*\* ENDORSED -- wanted\n/, md)
+    assert_match(/\A# Review Summary: t1 v2\n\n\*\*Important:\*\* 3 findings\n\*\*Idea verdict:\*\* ENDORSED -- wanted\n/, md)
     assert_includes md, "**Readiness:** needs work: F001\n"
     assert_includes md, "## Assessment\n\nPatch does a thing."
   end
@@ -113,27 +113,27 @@ class FindingsBuildTest < Minitest::Test
   def test_agent_post_line_kept_for_moot_and_optional
     write_assessment(idea: 'ENDORSED', post: 'moot (committed)')
     _, _, md = build
-    assert_includes md, '**Post:** moot (committed)'
+    assert_includes md, '**Important:** moot (committed)'
     write_assessment(idea: 'ENDORSED', post: 'optional +1 (clean)')
     File.delete(*Dir.glob(File.join(@vdir, 'findings', 'F00[1-3].md')))
     _, _, md = build
-    assert_includes md, '**Post:** optional +1 (clean)'
+    assert_includes md, '**Important:** optional +1 (clean)'
   end
 
   def test_short_form_when_nothing_to_post
     File.delete(*Dir.glob(File.join(@vdir, 'findings', 'F00[1-3].md')))
     _, _, md = build
-    assert_includes md, '**Post:** nothing to post'
+    assert_includes md, '**Important:** none'
     assert_includes md, "## What was checked\n\nChecked: build."
-    assert_includes md, '## FYI Findings'
+    assert_includes md, '## Other findings'
     assert_includes md, 'Title F004'
-    %w[Postable Assessment Dismissed Withdrawn History Statistics].each { |s| refute_includes md, "## #{s}" }
+    %w[Findings Important Assessment Dismissed Withdrawn History Statistics].each { |s| refute_includes md, "## #{s}" }
     refute_includes md, 'stuff'
   end
 
   def test_full_form_sections
     _, _, md = build
-    ['## Postable points', '## What was checked', '## FYI Findings', '## Dismissed', '## Withdrawn Findings',
+    ['## Findings', '## Important findings', '## What was checked', '## Other findings', '## Dismissed', '## Withdrawn Findings',
      '## Test Cases Written', '## History', '## Statistics'].each { |s| assert_includes md, s }
     assert_includes md, 'tests/F001.sh'
     assert_includes md, 'tom 2026-11-01'
@@ -149,6 +149,27 @@ class FindingsBuildTest < Minitest::Test
     assert_match(/\| F001 .*\| open\/1 \| open\/1 \|/, md)
     assert_match(/\| F007 .*\| open\/1 \| fixed\/0 \|/, md)
     assert_match(/\| F002 .*\| - \| open\/- \|/, md)
+  end
+
+  def test_findings_table
+    _, _, md = build
+    assert_match(/\A# Review Summary.*\n## Findings\n.*## Assessment/m, md)
+    assert_includes md, '| 1 | F001 | BUG | [Title F001](#f001) | reproduced | v1 |'
+    assert_includes md, '| 3 | F003 | SUSPICIOUS | [Title F003](#f003) | design question | v2 |'
+    assert_includes md, '| - | F004 | NITPICK | [Title F004](findings/F004.md) | from the hunk | v2 |'
+    refute_match(/\| F00[5-7] \|.*\]\(/, md)
+  end
+
+  def test_findings_table_escapes_title
+    finding('F002', title: 'a|b [x]', post: 'POST-MINOR', state: 'regressed')
+    _, _, md = build
+    assert_includes md, '| 2 | F002 | BUG | [a\\|b \\[x\\]](#f002) | from the hunk | regressed, v2 |'
+  end
+
+  def test_history_needs_two_versions
+    only('F002')
+    _, _, md = build
+    refute_includes md, '## History'
   end
 
   def test_credits_unique_only_multi_agent
@@ -187,7 +208,7 @@ class FindingsBuildTest < Minitest::Test
     File.delete(File.join(@vdir, 'assessment.md'))
     warnings, _, md = build
     assert_equal 1, warnings.size
-    assert_includes md, '**Post:** yes, 3 points'
+    assert_includes md, '**Important:** 3 findings'
     assert_includes md, '**Idea verdict:** unknown'
     assert_includes md, '**Readiness:** unknown'
   end
@@ -282,7 +303,7 @@ class FindingsBuildTest < Minitest::Test
     finding('F012', first_seen: 1, verified: 'reading', list: 'posted')
     _, _, md = build
     assert_equal ['Title F011', 'Title F010', 'Title F012'], titles(md)
-    assert_includes md, '### 1. F011: Title F011 (new, from the hunk, unposted since v1)'
+    assert_includes md, '### 1. F011: Title F011 (new, from the hunk, since v1)'
     assert_includes md, '### 3. F012: Title F012 (new, from the hunk) '
   end
 
@@ -292,11 +313,11 @@ class FindingsBuildTest < Minitest::Test
     finding('F1000', body: "# Heading\n\nFallback para.\n")
     _, _, md = build
     assert_equal ['Title F999', 'Title F1000'], titles(md)
-    assert_includes md, 'yes, 2 points'
+    assert_includes md, '**Important:** 2 findings'
     assert_includes md, 'Fallback para.'
     refute_includes md, '# Heading'
     only('F999')
-    assert_includes build[2], 'yes, 1 point'
+    assert_includes build[2], "**Important:** 1 finding\n"
   end
 
   def test_warnings_for_assessment_and_optional
@@ -304,7 +325,7 @@ class FindingsBuildTest < Minitest::Test
     warnings, _, md = build
     assert(warnings.any? { |w| w.include?('fewer than 3') })
     assert(warnings.any? { |w| w.include?('optional +1') })
-    assert_includes md, '**Post:** optional +1 (clean)'
+    assert_includes md, '**Important:** optional +1 (clean)'
   end
 
   def test_participants_skip_triage_row
