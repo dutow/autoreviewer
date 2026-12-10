@@ -8,6 +8,8 @@ class FilesController < ApplicationController
                         &.topic(params[:topic])
                         &.version(params[:version]) or return head :not_found
     @file = version.file(params[:relpath]) or return head :not_found
+    return head :not_found if @file.internal?
+
     @version = version
 
     if @file.kind == "binary" || @file.size > Reviews::FindingsFile::MAX_TEXT_BYTES || params[:raw].present?

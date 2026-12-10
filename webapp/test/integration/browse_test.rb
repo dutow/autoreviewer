@@ -127,6 +127,14 @@ class BrowseTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "internal files are not served" do
+    File.write(File.join(@reviews_dir, "alpha/findings/t1/v2/metadata.json"), '{"participants":[{"email":"a@x"}]}')
+    get "/p/alpha/t/t1/v/2/f/metadata.json"
+    assert_response :not_found
+    get "/p/alpha/t/t1/v/2/f/metadata.json?raw=1"
+    assert_response :not_found
+  end
+
   test "requires login" do
     delete "/logout"
     get "/p/alpha/t/t1/v/2"
