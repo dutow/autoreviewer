@@ -49,6 +49,7 @@ class FindingsMetadataTest < Minitest::Test
     write_json(File.join(pdir, 'review', 't1', 'metadata.json'), 'version' => 3)
     vdir = File.join(pdir, 'findings', 't1', 'v3')
     write_json(File.join(vdir, 'metadata.json'), 'reviewed_at' => '2026-12-01T00:00:00Z',
+                                                  'started_at' => '2026-11-30T00:00:00Z',
                                                   'completed_at' => '2026-12-01T00:00:00Z')
     [File.join(pdir, 'project.yaml'), vdir]
   end
@@ -58,6 +59,7 @@ class FindingsMetadataTest < Minitest::Test
       yaml, = completed_fixture(dir)
       data = JSON.parse(File.read(fm.write_topic(yaml, 't1')))
       assert_equal '2026-12-01T00:00:00Z', data['completed_at']
+      assert_equal '2026-11-30T00:00:00Z', data['started_at']
     end
   end
 
@@ -66,6 +68,7 @@ class FindingsMetadataTest < Minitest::Test
       yaml, = completed_fixture(dir)
       data = JSON.parse(File.read(fm.write_topic(yaml, 't1', completed: :start)))
       refute data.key?('completed_at')
+      assert_equal NOW.utc.iso8601, data['started_at']
     end
   end
 
@@ -74,8 +77,9 @@ class FindingsMetadataTest < Minitest::Test
       yaml, = completed_fixture(dir)
       data = JSON.parse(File.read(fm.write_topic(yaml, 't1', completed: :done)))
       assert_equal NOW.utc.iso8601, data['completed_at']
+      assert_equal '2026-11-30T00:00:00Z', data['started_at']
       keys = data.keys
-      assert_equal 'completed_at', keys[keys.index('reviewed_at') + 1]
+      assert_equal %w[reviewed_at started_at completed_at], keys[keys.index('reviewed_at'), 3]
     end
   end
 

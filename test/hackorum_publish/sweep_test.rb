@@ -41,11 +41,12 @@ class SweepTest < Minitest::Test
     teardown_git_repo
   end
 
-  def add_review(topic, version, reviewed_at: NOW - 3600, completed: true, summary: true)
+  def add_review(topic, version, reviewed_at: NOW - 3600, completed: true, summary: true, started: false)
     meta = JSON.parse(File.read(File.join(FIX, 'metadata.json')))
     meta['topic'] = topic
     meta['version'] = version
     meta['reviewed_at'] = reviewed_at&.utc&.iso8601
+    meta['started_at'] = (NOW - 120).utc.iso8601 if started
     meta['completed_at'] = (NOW - 60).utc.iso8601 if completed
     write_review_file('postgres', topic, version, 'metadata.json', JSON.generate(meta))
     write_review_file('postgres', topic, version, 'findings.json', File.read(File.join(FIX, 'findings.json')))
@@ -149,6 +150,16 @@ class SweepTest < Minitest::Test
     assert_equal [['t1', 1, false]], @pub.calls
   end
 
+  def test_legacy_rule_skips_started_run
+    seed('published' => { 't1' => { 'version' => 1, 'hash' => 'h', 'marker' => false } },
+         'trees' => { 't1' => 'old' })
+    add_review('t1', 1, reviewed_at: SINCE - 86_400, completed: false, started: true)
+    push
+    sweep
+    assert_empty @pub.calls
+    assert(@logs.any? { |l| l.include?('t1 v1: not finished') })
+  end
+
   def test_legacy_rule_needs_same_version
     seed('published' => { 't1' => { 'version' => 1, 'hash' => 'h', 'marker' => false } })
     add_review('t1', 2, completed: false)
@@ -188,17 +199,20 @@ class SweepTest < Minitest::Test
     assert_equal 1, @pub.calls.size
   end
 
-  def test_retry_keeps_tree_unrecorded
-    seed
+  def test_retry_stops_sweep
+    seed('trees' => { 't3' => 'old3' })
     add_review('t1', 1)
     add_review('t2', 1)
+    add_review('t3', 1)
     push
-    @pub.outcomes['t1'] = :retry
+    @pub.outcomes['t2'] = :retry
     sweep
-    assert_equal %w[t2], st['trees'].keys
+    assert_equal [['t1', 1, true], ['t2', 1, true]], @pub.calls
+    assert_equal({ 't1' => pushed_trees['t1'], 't3' => 'old3' }, st['trees'])
+    assert_equal 1, @logs.grep(/WARNING: postgres: hackorum unreachable, sweep stopped/).size
     @pub.outcomes.clear
     sweep
-    assert_equal [['t1', 1, true], ['t2', 1, true], ['t1', 1, true]], @pub.calls
+    assert_equal [['t1', 1, true], ['t2', 1, true], ['t2', 1, true], ['t3', 1, true]], @pub.calls
     assert_equal pushed_trees, st['trees']
   end
 

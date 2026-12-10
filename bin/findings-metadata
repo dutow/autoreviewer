@@ -45,6 +45,7 @@ class FindingsMetadata
     existing = read_json(File.join(vdir, 'metadata.json'))
     reviewed_at = parse_time(existing['reviewed_at']) || parse_time(now_iso)
     sources['completed_at'] = { start: nil, done: now_iso }.fetch(completed) { existing['completed_at'] } if completed
+    sources['started_at'] = now_iso if completed == :start
     sources['people'] = safe_people_for(project_dir, topic, vdir, version.to_i, reviewed_at)
     out = write_version_dir(vdir, project, topic, version.to_i, sources)
     write_credits(vdir)
@@ -351,7 +352,7 @@ class FindingsMetadata
 
   private
 
-  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at completed_at authors participants].freeze
+  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at started_at completed_at authors participants].freeze
 
   def canonical(data)
     ordered = KEY_ORDER.each_with_object({}) { |k, h| h[k] = data[k] unless data[k].nil? }
@@ -449,6 +450,7 @@ class FindingsMetadata
       'head_commit' => sources['head_commit'] || existing['head_commit'],
       'base_commit' => sources['base_commit'] || existing['base_commit'],
       'reviewed_at' => existing['reviewed_at'] || sources['reviewed_at'] || now_iso,
+      'started_at' => sources['started_at'] || existing['started_at'],
       'completed_at' => sources.key?('completed_at') ? sources['completed_at'] : existing['completed_at'],
       'authors' => sources.dig('people', 'authors') || existing['authors'],
       'participants' => sources.dig('people', 'participants') || existing['participants']

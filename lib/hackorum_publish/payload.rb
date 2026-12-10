@@ -29,13 +29,21 @@ module HackorumPublish
       nil
     end
 
+    def self.meta_set?(read, key)
+      meta = parse(read, 'metadata.json')
+      meta.is_a?(Hash) && !meta[key].to_s.empty?
+    end
+
+    def self.marker_run?(read:)
+      meta_set?(read, 'completed_at') || meta_set?(read, 'started_at')
+    end
+
     def self.finished?(read:, marker:)
-      if marker
-        meta = parse(read, 'metadata.json')
-        meta.is_a?(Hash) && !meta['completed_at'].to_s.empty?
-      else
-        !read.call('05-summary.md').nil? && !read.call('findings.json').nil?
-      end
+      done = meta_set?(read, 'completed_at')
+      return done if marker
+      return false if !done && meta_set?(read, 'started_at')
+
+      !read.call('05-summary.md').nil? && !read.call('findings.json').nil?
     end
 
     def self.build(read:, project:, topic:, version:, site_url:, now:)

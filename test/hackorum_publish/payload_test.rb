@@ -179,5 +179,10 @@ class PayloadTest < Minitest::Test
     both = memread('05-summary.md' => 's', 'findings.json' => '{}')
     assert pl.finished?(read: both, marker: false)
     refute pl.finished?(read: memread('findings.json' => '{}'), marker: false)
+    started = { '05-summary.md' => 's', 'findings.json' => '{}' }
+    refute pl.finished?(read: memread(started.merge('metadata.json' => '{"started_at":"x"}')), marker: false)
+    assert pl.finished?(read: memread(started.merge('metadata.json' => '{"started_at":"x","completed_at":"y"}')),
+                        marker: false)
+    assert pl.finished?(read: memread(started.merge('metadata.json' => '{"reviewed_at":"x"}')), marker: false)
   end
 end

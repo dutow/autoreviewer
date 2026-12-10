@@ -36,7 +36,11 @@ module HackorumPublish
           rescue StandardError => e
             fail_topic(topic, v[:version], e)
           end
-          seen[topic] = v[:tree] unless %i[retry crashed].include?(outcome)
+          if outcome == :retry
+            @log.call("WARNING: #{@project}: hackorum unreachable, sweep stopped")
+            break
+          end
+          seen[topic] = v[:tree] unless outcome == :crashed
         end
       rescue Error => e
         raise unless e.auth?
@@ -71,7 +75,8 @@ module HackorumPublish
       return :old unless reviewed >= since || pub
 
       marked = Payload.finished?(read: read, marker: true)
-      legacy = !marked && pub.is_a?(Hash) && pub['version'] == version && pub['marker'] == false
+      legacy = !marked && pub.is_a?(Hash) && pub['version'] == version && pub['marker'] == false &&
+               !Payload.marker_run?(read: read)
       return skip(topic, version, 'not finished') unless marked || (legacy && Payload.finished?(read: read, marker: false))
 
       @publisher.publish(topic, version, read, marker: !legacy)
