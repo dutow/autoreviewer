@@ -23,12 +23,6 @@ module HackorumPublish
       result
     end
 
-    def versions(project_dir, topic)
-      list = []
-      each_version(project_dir) { |t, v, _| list << v if t == topic }
-      list.sort.reverse
-    end
-
     def all_versions(project_dir)
       result = Hash.new { |h, k| h[k] = [] }
       each_version(project_dir) { |topic, version, _| result[topic] << version }

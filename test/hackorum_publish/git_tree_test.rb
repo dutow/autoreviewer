@@ -35,12 +35,10 @@ class GitTreeTest < Minitest::Test
     commit_all
     lv = tree.latest_versions('postgres')
     assert_equal [1], lv.keys.map { |k| lv[k][:version] }
-    assert_equal [1], tree.versions('postgres', 't1')
     write_review_file('postgres', 't1', 1, 'metadata.json', '{"edit":1}')
     assert_equal '{}', tree.reader('postgres', 't1', 1).call('metadata.json')
     push_repo
     assert_equal 2, tree.latest_versions('postgres')['t1'][:version]
-    assert_equal [2, 1], tree.versions('postgres', 't1')
   end
 
   def test_latest_versions_numeric_order_and_tree_sha
