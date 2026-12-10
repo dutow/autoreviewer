@@ -76,4 +76,31 @@ class PeopleTest < Minitest::Test
     msgs = [{ 'created_at' => '2026-01-01T00:00:00Z', 'sender' => { 'name' => 'P', 'email' => nil, 'x' => 1 } }]
     assert_equal({ 'name' => 'P' }, ReviewRun::People.poster(msgs, 1))
   end
+
+  def test_bare_email_split_from_name
+    pa = ->(x) { ReviewRun::People.parse_address(x) }
+    assert_equal({ 'name' => 'Xuneng Zhou', 'email' => 'xunengzhou@gmail.com' }, pa.call('Xuneng Zhou xunengzhou@gmail.com'))
+    assert_equal({ 'name' => 'Vignesh C', 'email' => 'vignesh21@gmail.com' }, pa.call('Vignesh C <vignesh21@gmail.com'))
+    assert_equal({ 'name' => 'okbob', 'email' => 'okbob@github.com' }, pa.call('"okbob@github.com" <okbob@github.com>'))
+    assert_equal({ 'name' => 'e', 'email' => 'e@x' }, pa.call('<e@x>'))
+    assert_equal({ 'name' => 'e', 'email' => 'e@x' }, ReviewRun::People.normalize('name' => '', 'email' => 'e@x'))
+    assert_equal({ 'name' => 'e', 'email' => 'e@x' }, ReviewRun::People.normalize('name' => 'e@x', 'email' => 'e@x'))
+  end
+
+  def test_decode_header_bad_charset
+    assert_equal '=?utf-7?q?x?=', ReviewRun::People.decode_header('=?utf-7?q?x?=')
+  end
+
+  def test_app_logins_are_bots
+    assert ReviewRun::People.bot?('app/dependabot')
+    _, parts = ReviewRun::People.from_pr_discussion("PR #1: T\nAuthor: alice\n\n--- app/dependabot (x) ---\n")
+    assert_equal %w[alice], parts.map { |p| p['name'] }
+  end
+
+  def test_authors_drop_noreply
+    assert_equal [{ 'name' => 'A', 'email' => 'a@x' }],
+                 ReviewRun::People.from_commit('A', 'a@x', "m\n\nCo-authored-by: Claude Opus <noreply@anthropic.com>\n")
+    p = "From: A <a@x>\nSubject: s\n\nm\n\nCo-authored-by: Claude <NoReply@anthropic.com>\n---\n"
+    assert_equal [{ 'name' => 'A', 'email' => 'a@x' }], ReviewRun::People.from_patches([p])
+  end
 end

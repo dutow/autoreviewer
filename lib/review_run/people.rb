@@ -17,7 +17,7 @@ module ReviewRun
         data = Regexp.last_match(3)
         raw = Regexp.last_match(2).casecmp?('B') ? data.unpack1('m') : data.tr('_', ' ').unpack1('M')
         raw.force_encoding(charset).encode('UTF-8', invalid: :replace, undef: :replace)
-      rescue ArgumentError
+      rescue ArgumentError, EncodingError
         Regexp.last_match(0)
       end
     end
@@ -29,14 +29,15 @@ module ReviewRun
       if (m = s.match(/\A(.*?)<([^>]*)>\s*\z/))
         name = unquote(m[1])
         email = m[2].strip
-      elsif s.include?('@') && !s.match?(/\s/)
-        name = ''
-        email = s
+      elsif (m = s.match(/\A(.*?)(\S+@\S+)(.*)\z/m))
+        name = unquote("#{m[1]} #{m[3]}".gsub(/\s+/, ' '))
+        email = m[2].gsub(/\A[<>,;"']+|[<>,;"']+\z/, '')
+        name = name.delete('<').strip
       else
         name = unquote(s)
         email = ''
       end
-      name = email if name.empty?
+      name = email.split('@').first.to_s if name.empty? || name.include?('@')
       return nil if name.empty?
 
       email.empty? ? { 'name' => name } : { 'name' => name, 'email' => email }
@@ -51,11 +52,13 @@ module ReviewRun
 
       email = person['email'].to_s.strip
       name = person['name'].to_s.strip
-      name = email if name.empty?
+      name = email.split('@').first.to_s if name.empty? || name.include?('@')
       return nil if name.empty?
 
       email.empty? ? { 'name' => name } : { 'name' => name, 'email' => email }
     end
+
+    def noreply?(person) = person['email'].to_s.match?(/\Anoreply@/i)
 
     def dedup(list)
       list.uniq { |p| (p['email'] || p['name']).downcase }
@@ -68,7 +71,7 @@ module ReviewRun
         patch_from(head).map { |a| parse_address(a) } +
           msg.filter_map { |l| (m = l.strip.match(TRAILER)) && parse_address(m[2]) }
       end
-      dedup(people.filter_map { |p| normalize(p) }.reject { |p| p['email']&.casecmp?(HACKORUM) })
+      dedup(people.filter_map { |p| normalize(p) }.reject { |p| p['email']&.casecmp?(HACKORUM) || noreply?(p) })
     end
 
     def patch_from(head)
@@ -85,7 +88,7 @@ module ReviewRun
     def from_messages(messages, until_time)
       msgs = messages.select { |m| until_time.nil? || (t = parse_time(m['created_at'])) && t <= until_time }
       people = msgs.filter_map { |m| normalize(m['sender']) }
-      dedup(people.reject { |s| s['email'].to_s.match?(/\Anoreply@/i) })
+      dedup(people.reject { |s| noreply?(s) })
     end
 
     def parse_time(str)
@@ -104,7 +107,7 @@ module ReviewRun
       trailers = body.to_s.lines.filter_map { |l| (m = l.strip.match(TRAILER)) && [m[1].downcase, parse_address(m[2])] }
       git = normalize({ 'name' => name, 'email' => email })
       git = nil if trailers.any? { |k, _| k == 'author' }
-      dedup([git, *trailers.map { |_, p| normalize(p) }].compact)
+      dedup([git, *trailers.map { |_, p| normalize(p) }].compact.reject { |p| noreply?(p) })
     end
 
     def from_pr_discussion(text)
@@ -117,7 +120,7 @@ module ReviewRun
     end
 
     def bot?(login)
-      BOTS.include?(login) || login.end_with?('[bot]')
+      BOTS.include?(login) || login.end_with?('[bot]') || login.start_with?('app/')
     end
   end
 end
