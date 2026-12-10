@@ -19,7 +19,7 @@ module ReviewRun
 
     # -> [Result or nil, Process::Status, last rejected RateLimit or nil]; raises SystemCallError when claude cannot start
     # tools: built-in tool list for --tools, '' for none
-    def run(prompt, model:, effort:, log:, tools: nil)
+    def run(prompt, model:, effort:, log:, tools: nil, watchdog: nil)
       cmd = [@claude_bin, '-p']
       cmd += ['--model', model] if model
       cmd += ['--effort', effort] if effort
@@ -30,6 +30,7 @@ module ReviewRun
       result_ev = nil
       rate_limit = nil
       status = nil
+      watchdog&.start
       File.open(log, 'a') do |lf|
         Open3.popen2e(@env, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
           begin
@@ -50,9 +51,12 @@ module ReviewRun
           status = wait.value
         end
       end
+      watchdog&.stop
       result = to_result(result_ev)
       result.effort = effort if result
       [result, status, rate_limit]
+    ensure
+      watchdog&.stop
     end
 
     def version

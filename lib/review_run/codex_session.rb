@@ -15,7 +15,7 @@ module ReviewRun
     end
 
     # -> [CodexResult or nil, Process::Status, nil]; raises SystemCallError when codex cannot start
-    def run(prompt, model:, effort:, log:)
+    def run(prompt, model:, effort:, log:, watchdog: nil)
       cmd = [@codex_bin, 'exec', '--json', '--dangerously-bypass-approvals-and-sandbox',
              '-C', @workspace_dir, '-m', model]
       cmd += ['-c', "model_reasoning_effort=#{effort}"] if effort
@@ -24,6 +24,7 @@ module ReviewRun
       events = []
       status = nil
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      watchdog&.start
       File.open(log, 'a') do |lf|
         Open3.popen2e(@env, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
           begin
@@ -42,10 +43,13 @@ module ReviewRun
           status = wait.value
         end
       end
+      watchdog&.stop
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
       result = to_result(events, model, ms)
       result.effort = effort if result
       [result, status, nil]
+    ensure
+      watchdog&.stop
     end
 
     def version

@@ -29,7 +29,7 @@ module ReviewRun
 
     # -> [AgyResult or nil, Process::Status, nil]; raises SystemCallError when agy cannot start.
     # effort_set: effort came from project.yaml; a default effort is not passed to a model name with an effort suffix
-    def run(prompt, model:, effort:, log:, effort_set: false)
+    def run(prompt, model:, effort:, log:, effort_set: false, watchdog: nil)
       cmd = [@agy_bin, '--print=', '--input-format', 'stream-json', '--output-format', 'stream-json',
              '--dangerously-skip-permissions', '--disable-slash-commands', '--model', model]
       effort = nil unless effort_set || !model.to_s.match?(EFFORT_SUFFIX)
@@ -41,6 +41,7 @@ module ReviewRun
       status = nil
       fmt = AgyStream.new
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      watchdog&.start
       File.open(log, 'a') do |lf|
         Open3.popen2e(@env, *cmd, chdir: @workspace_dir, unsetenv_others: false) do |stdin, io, wait|
           begin
@@ -59,6 +60,7 @@ module ReviewRun
           status = wait.value
         end
       end
+      watchdog&.stop
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
       result = to_result(events, model, ms)
       if result
@@ -67,6 +69,8 @@ module ReviewRun
         result.quota_after = quota(model)
       end
       [result, status, nil]
+    ensure
+      watchdog&.stop
     end
 
     def version

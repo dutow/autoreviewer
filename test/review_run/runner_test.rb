@@ -17,7 +17,8 @@ class RunnerTest < Minitest::Test
   FAKE_AGY = File.join(ROOT, 'test', 'fixtures', 'review_run', 'fake-agy')
   CLI = File.join(ROOT, 'bin', 'review-run')
   ENV_KEYS = %w[FAKE_CLAUDE_PLAN FAKE_CLAUDE_CALLS REVIEW_DONE_FILE ANTHROPIC_API_KEY OPENAI_API_KEY CODEX_API_KEY
-                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX REVIEW_BIN STUB_COMMIT_PEOPLE].freeze
+                GEMINI_API_KEY FAKE_AGY_USAGE FAKE_AGY_CLEANED TMUX REVIEW_BIN STUB_COMMIT_PEOPLE
+                REVIEW_MIN_FREE_GB].freeze
   API_WARNING = 'WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API key'.freeze
   OUT_REL = 'p/findings/t1/v2'.freeze
 
@@ -317,6 +318,35 @@ class RunnerTest < Minitest::Test
     assert run_topic, output
     assert_equal %w[a b b c], calls.map { |c| c['phase'] }
     assert_equal %w[ok failed ok ok], usage['phases'].map { |p| p['status'] }
+  end
+
+  def test_session_timeout_kills_phase
+    ReviewRun::ProcTree.subreaper!
+    project_yaml('session_timeout' => 1)
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'sleep' => 60 }))
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    refute run_topic(watchdog_interval: 0.1, kill_grace: 1)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 15
+    assert_match(/claude killed: timeout after 1s/, output)
+    assert_equal 'claude killed: timeout after 1s', usage['phases'].last['reason']
+  end
+
+  def test_low_disk_kills_phase
+    ReviewRun::ProcTree.subreaper!
+    ENV['REVIEW_MIN_FREE_GB'] = '1000000000'
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'sleep' => 60 }))
+    refute run_topic(watchdog_interval: 0.1, kill_grace: 1)
+    assert_match(%r{claude killed: disk free \d+GB < 1000000000GB on /}, output)
+  end
+
+  def test_leftover_killed_after_session
+    ReviewRun::ProcTree.subreaper!
+    pidfile = File.join(@root, 'orphan.pid')
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'orphan' => pidfile }))
+    assert run_topic(watchdog_interval: 0.1, kill_grace: 1), output
+    pid = File.read(pidfile).to_i
+    refute File.exist?("/proc/#{pid}"), 'orphan killed and reaped'
+    assert_match(/killed 1 leftover process/, output)
   end
 
   def test_nonzero_exit_fails

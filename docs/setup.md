@@ -27,6 +27,8 @@ Variables (see `.env.example` for the authoritative list):
 - `AUTO_PUSH` - `1` to push workspace commits after each review.
   Needs `task ssh-setup` first.
   Default `0`.
+- `REVIEW_MIN_FREE_GB` - an agent session is killed, with every process it started, when free space on the workspace or `$TMPDIR` filesystem drops below this many GB.
+  The phase fails. Default `50`.
 - `DEFAULT_PROJECT` - project used when you enqueue a bare topic id with no project name.
 - `AUTH_MODE` - `none` for no login (default; meant for localhost only - compose binds the webapp port to 127.0.0.1 by default).
   Unset it for Google OIDC.

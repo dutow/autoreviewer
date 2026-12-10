@@ -16,6 +16,7 @@ require_relative 'pause'
 require_relative 'agents'
 require_relative 'carry'
 require_relative 'triage'
+require_relative 'watchdog'
 
 module ReviewRun
   class RunError < StandardError; end
@@ -53,10 +54,13 @@ module ReviewRun
 
     # agent: force one agent for every run, no switching
     def initialize(base_dir:, workspace_dir:, state_dir:, claude_bin: 'claude', codex_bin: 'codex', agy_bin: 'agy',
-                   agent: nil, out: $stdout, sleeper: ->(s) { sleep s }, clock: -> { Time.now }, replay: false)
+                   agent: nil, out: $stdout, sleeper: ->(s) { sleep s }, clock: -> { Time.now }, replay: false,
+                   watchdog_interval: 30, kill_grace: 15)
       raise ArgumentError, "unknown agent #{agent.inspect}" if agent && !Agents::NAMES.include?(agent)
 
       @replay = replay
+      @watchdog_interval = watchdog_interval
+      @kill_grace = kill_grace
       @base_dir = base_dir
       @workspace_dir = workspace_dir
       @state_dir = state_dir
@@ -445,6 +449,7 @@ module ReviewRun
     end
 
     def session_failure(agent, result, status)
+      return "#{agent} killed: #{@last_kill}" if @last_kill
       return "no result event (#{exit_desc(status, agent)})" unless result
       return "#{agent} error (#{result.subtype}): #{result.text[0, 300]}" if result.is_error
       return "#{agent} #{exit_desc(status, agent)}" unless status&.success?
@@ -673,13 +678,38 @@ module ReviewRun
     def run_session(rv, phase, prompt, log, usage)
       agent = rv.agent
       opts = agent == 'agy' ? { effort_set: rv.agents.effort_set?(agent) } : {}
+      wd = watchdog(rv.project)
       ret = @sessions[agent].run(prompt, model: rv.agents.model(agent, phase), effort: rv.agents.effort(agent, phase),
-                                         log: log, **opts)
+                                         log: log, watchdog: wd, **opts)
       usage&.set_version(agent, version(agent))
       ret
     rescue SystemCallError => e
       say "ERROR: could not run #{@bins[agent]}: #{e.message}"
       [nil, nil, nil]
+    ensure
+      @last_kill = wd&.reason
+      say "#{agent} killed: #{@last_kill}" if @last_kill
+      kill_leftovers
+    end
+
+    def watchdog(project)
+      Watchdog.new(timeout: session_timeout(project), min_free_gb: Float(ENV['REVIEW_MIN_FREE_GB'] || 50),
+                   paths: [@workspace_dir, ENV['TMPDIR'] || '/tmp'], interval: @watchdog_interval,
+                   on_trip: -> { ProcTree.kill_descendants(grace: @kill_grace) })
+    end
+
+    def session_timeout(project)
+      config = YAML.safe_load_file(File.join(project_dir(project), 'project.yaml')) || {}
+      config.dig('review', 'session_timeout') || 7200
+    rescue SystemCallError, Psych::Exception
+      7200
+    end
+
+    # detached processes the agent left behind; this process is their subreaper in bin/review-run
+    def kill_leftovers
+      left = ProcTree.kill_descendants(grace: @kill_grace)
+      ProcTree.reap
+      say "killed #{left.size} leftover process#{'es' unless left.size == 1}" unless left.empty?
     end
 
     def version(agent)

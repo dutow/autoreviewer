@@ -8,6 +8,7 @@
 require 'optparse'
 require 'fileutils'
 require_relative '../lib/review_run/runner'
+require_relative '../lib/review_run/proc_tree'
 
 $stdout.sync = true
 
@@ -36,6 +37,7 @@ begin
 
   project, topic = args
   base_dir = File.expand_path('..', __dir__)
+  warn 'WARNING: not a subreaper, detached processes survive' unless ReviewRun::ProcTree.subreaper!
   runner = ReviewRun::Runner.new(
     base_dir: base_dir,
     workspace_dir: File.expand_path(env_or('WORKSPACE_DIR', File.join(base_dir, 'workspace'))),
