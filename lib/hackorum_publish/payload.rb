@@ -6,6 +6,7 @@ module HackorumPublish
   module Payload
     TEXT_MAX = 500
     FINDINGS_MAX = 300
+    CATEGORIES = %w[bug likely_bug suspicious risky nitpick typo].freeze
     STATUS = {
       'open' => 'open',
       'fixed' => 'fixed',
@@ -24,7 +25,7 @@ module HackorumPublish
     def self.reviewed_at(read:)
       meta = parse(read, 'metadata.json')
       meta.is_a?(Hash) && meta['reviewed_at'] ? Time.parse(meta['reviewed_at']) : nil
-    rescue ArgumentError
+    rescue ArgumentError, TypeError
       nil
     end
 
@@ -56,11 +57,13 @@ module HackorumPublish
     end
 
     def self.counts(fj)
-      (fj['severity'] || {}).to_h { |k, v| [k.downcase, v] }
+      (fj['severity'] || {}).to_h { |k, v| [k.to_s.downcase, v] }.slice(*CATEGORIES)
     end
 
     def self.findings(fj, url)
-      list = Array(fj['findings']).select { |f| f['severity'] && STATUS[f['state']] }
+      list = Array(fj['findings']).select do |f|
+        CATEGORIES.include?(f['severity'].to_s.downcase) && STATUS[f['state']] && !f['title'].to_s.strip.empty?
+      end
       list = list.partition { |f| f['state'] == 'open' }.flatten(1)
       list.first(FINDINGS_MAX).map do |f|
         {

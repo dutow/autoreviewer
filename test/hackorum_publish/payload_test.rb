@@ -81,7 +81,7 @@ class PayloadTest < Minitest::Test
                    'text' => 'A background REPACK job prevents the table owner from signaling its decoding worker',
                    'url' => 'https://s/p/postgres/t/t260247/v/5/f/findings/F001.md',
                    'status' => 'fixed' }, f1)
-    assert_equal %w[open open], p['findings'].select { |f| f['status'] == 'open' }.map { |f| f['status'] }
+    assert_equal %w[F003 F004], p['findings'].select { |f| f['status'] == 'open' }.map { |f| f['id'] }.sort
     assert_equal 'F003', p['findings'].first['id']
   end
 
@@ -134,7 +134,24 @@ class PayloadTest < Minitest::Test
     fj = { 'format' => 2, 'severity' => {}, 'findings' => list }
     out = build(memread('findings.json' => fj.to_json))['findings']
     assert_equal 300, out.length
-    assert_equal 5, out.count { |f| f['status'] == 'open' }
+    assert_equal %w[F306 F307 F308 F309 F310], out.select { |f| f['status'] == 'open' }.map { |f| f['id'] }.sort
+  end
+
+  def test_payload_skips_blank_title_and_bad_severity
+    list = [
+      { 'id' => 'F001', 'title' => "  \n ", 'severity' => 'BUG', 'state' => 'open' },
+      { 'id' => 'F002', 'title' => 't', 'severity' => 'WEIRD', 'state' => 'open' },
+      { 'id' => 'F003', 'title' => 't', 'severity' => 'Typo', 'state' => 'open' }
+    ]
+    fj = { 'format' => 2, 'severity' => { 'BUG' => 0, 'WEIRD' => 2, 'TYPO' => 1 }, 'findings' => list }
+    p = build(memread('findings.json' => fj.to_json))
+    assert_equal ['F003'], p['findings'].map { |f| f['id'] }
+    assert_equal({ 'bug' => 0, 'typo' => 1 }, p['counts'])
+  end
+
+  def test_payload_reviewed_at_non_string
+    files = { 'findings.json' => '{"severity":{}}', 'metadata.json' => '{"reviewed_at":123}' }
+    assert_equal NOW.iso8601, build(memread(files))['reviewed_at']
   end
 
   def test_payload_reviewed_at_clamped
