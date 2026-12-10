@@ -118,9 +118,24 @@ class PublisherTest < Minitest::Test
     [500, 0, 429].each do |status|
       @client.put_error = HackorumPublish::Error.new(status)
       assert_equal :retry, run_pub
-      assert_nil st['published']
-      assert_nil st['errors']
+      assert_equal ['patchsets'], st.keys
+      assert_equal({ 't1' => { '1' => 'rfc1@x' } }, st['patchsets'])
+      FileUtils.rm_f(File.join(@dir, 's.json'))
     end
+  end
+
+  def test_unchanged_updates_marker
+    run_pub('t1', 1, @read, marker: false)
+    assert_equal false, st['published']['t1']['marker']
+    assert_equal :unchanged, run_pub('t1', 1, @read, marker: true)
+    assert_equal true, st['published']['t1']['marker']
+    assert_equal 1, @client.puts.size
+  end
+
+  def test_unchanged_dry_run_keeps_marker
+    run_pub('t1', 1, @read, marker: false)
+    assert_equal :unchanged, run_pub('t1', 1, @read, marker: true, apply: false)
+    assert_equal false, st['published']['t1']['marker']
   end
 
   def test_transient_lookup_error_retries
@@ -189,5 +204,8 @@ class PublisherTest < Minitest::Test
     assert_empty @client.puts
     assert_equal({}, st)
     assert_match(/dry_run/, @logs.last)
+    @client.patchsets = []
+    assert_equal :failed, run_pub(apply: false)
+    assert_equal({}, st)
   end
 end

@@ -25,7 +25,10 @@ module HackorumPublish
 
       hash = Digest::SHA256.hexdigest(JSON.generate(payload))
       cur = @state.get(@project)
-      return done(topic, version, :unchanged) if same?(cur.dig('published', topic), version, hash)
+      if same?(cur.dig('published', topic), version, hash)
+        sync_marker(topic, marker, cur) if @apply
+        return done(topic, version, :unchanged)
+      end
       return done(topic, version, :skipped_error) if same?(cur.dig('errors', topic), version, hash)
 
       rfc = cur.dig('patchsets', topic, version.to_s)
@@ -66,11 +69,21 @@ module HackorumPublish
       end
     end
 
+    def sync_marker(topic, marker, cur)
+      return if cur.dig('published', topic, 'marker') == marker
+
+      @state.update(@project) do |h|
+        h['published'][topic]['marker'] = marker if h.dig('published', topic)
+      end
+    end
+
     def fail_permanent(topic, version, hash, code, status)
       at = @now.call.utc.iso8601
-      @state.update(@project) do |h|
-        (h['errors'] ||= {})[topic] = { 'version' => version, 'hash' => hash, 'code' => code,
-                                        'status' => status, 'at' => at }
+      if @apply
+        @state.update(@project) do |h|
+          (h['errors'] ||= {})[topic] = { 'version' => version, 'hash' => hash, 'code' => code,
+                                          'status' => status, 'at' => at }
+        end
       end
       done(topic, version, :failed, "#{status} #{code}".strip)
     end
