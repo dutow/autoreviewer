@@ -952,7 +952,7 @@ module ReviewRun
       prefix = "#{@workspace_dir}/"
       paths = out.scan(/^findings-metadata: wrote (.+)$/).flatten.select { |p| p.start_with?(prefix) }
       commit(paths.map { |p| p.delete_prefix(prefix) }, 'review(commits): people (runner)')
-    rescue SystemCallError => e
+    rescue StandardError => e
       say "WARNING: findings-metadata --commit-people: #{e.message}"
     end
 

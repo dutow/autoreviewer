@@ -43,8 +43,8 @@ class FindingsMetadata
     return warn_skip("#{topic}: findings dir #{vdir} missing") unless Dir.exist?(vdir)
 
     existing = read_json(File.join(vdir, 'metadata.json'))
-    reviewed_at = Time.parse(existing['reviewed_at'] || now_iso)
-    sources['people'] = people_for(project_dir, topic, vdir, version.to_i, reviewed_at)
+    reviewed_at = parse_time(existing['reviewed_at']) || parse_time(now_iso)
+    sources['people'] = safe_people_for(project_dir, topic, vdir, version.to_i, reviewed_at)
     out = write_version_dir(vdir, project, topic, version.to_i, sources)
     write_credits(vdir)
     out
@@ -149,6 +149,13 @@ class FindingsMetadata
     end
     puts "backfill-people: wrote #{written.size} metadata files"
     written
+  end
+
+  def safe_people_for(*args)
+    people_for(*args)
+  rescue StandardError => e
+    warn "findings-metadata: people for #{args[1]}: #{e.class}: #{e.message}"
+    nil
   end
 
   # {'authors' =>, 'participants' =>}, nil when a needed source is unavailable
