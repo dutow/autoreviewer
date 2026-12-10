@@ -1,0 +1,7 @@
+require_relative 'hackorum_publish/client'
+require_relative 'hackorum_publish/git_tree'
+require_relative 'hackorum_publish/patchsets'
+require_relative 'hackorum_publish/payload'
+require_relative 'hackorum_publish/publisher'
+require_relative 'hackorum_publish/state'
+require_relative 'hackorum_publish/verdict'
