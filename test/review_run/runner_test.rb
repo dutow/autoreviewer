@@ -331,6 +331,15 @@ class RunnerTest < Minitest::Test
     assert_equal 'claude killed: timeout after 1s', usage['phases'].last['reason']
   end
 
+  def test_killed_session_not_retried_as_limit
+    ReviewRun::ProcTree.subreaper!
+    project_yaml('session_timeout' => 1)
+    plan(default_plan.merge('a' => { 'write' => ['a.md'], 'sleep' => 60, 'rate_limit' => LIMIT_EVENT }))
+    refute run_topic(watchdog_interval: 0.1, kill_grace: 1)
+    assert_equal 1, calls.size
+    assert_match(/claude killed: timeout after 1s/, output)
+  end
+
   def test_low_disk_kills_phase
     ReviewRun::ProcTree.subreaper!
     ENV['REVIEW_MIN_FREE_GB'] = '1000000000'

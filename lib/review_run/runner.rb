@@ -659,6 +659,7 @@ module ReviewRun
 
     # rejected rate_limit_event, unless the run still ended clean (e.g. carried by overage)
     def limit_hit?(result, status, rate_limit)
+      return false if @last_kill
       return result&.limit_hit? || false unless rate_limit
 
       clean = result && !result.is_error && status&.success?

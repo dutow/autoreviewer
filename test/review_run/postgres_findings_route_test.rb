@@ -94,8 +94,9 @@ class PostgresFindingsRouteTest < Minitest::Test
   end
 
   # sample script sourcing the lib with the prompt's line: in a git repo laid out like the workspace,
-  # or (draft) in a plain dir with REPRO_LIB
-  def run_repro(body, draft: false, env: {})
+  # or (draft) in a plain dir with REPRO_LIB; head: lines before the source line; prefix: command before bash;
+  # stdin: script fed to bash on stdin
+  def run_repro(body, draft: false, env: {}, head: '', prefix: [], stdin: false)
     bin = pgbin
     extra = env
     source = File.read(PROMPT)[/^source "\$\{REPRO_LIB:-\$\(git .*repro-lib\.sh\}"$/]
@@ -115,11 +116,15 @@ class PostgresFindingsRouteTest < Minitest::Test
         system('git', '-C', root, 'init', '-q', exception: true)
         script = File.join(out, 'tests', 'F001.sh')
       end
-      File.write(script, "#!/bin/bash\n#{source}\n#{body}\n")
+      File.write(script, "#!/bin/bash\n#{head}#{source}\n#{body}\n")
       work = File.join(root, 'work')
       FileUtils.mkdir_p(work)
       env.merge!('PGBIN' => bin, 'WORKDIR' => work, 'PGPORT' => free_port.to_s, **extra)
-      output, st = Open3.capture2e(env, 'bash', script, chdir: out)
+      output, st = if stdin
+                     Open3.capture2e(env, 'bash', stdin_data: File.read(script), chdir: out)
+                   else
+                     Open3.capture2e(env, *prefix, 'bash', script, chdir: out)
+                   end
       left = Dir.glob(File.join(work, '**', 'postmaster.pid'))
       [st.exitstatus, output, left]
     end
@@ -207,5 +212,28 @@ class PostgresFindingsRouteTest < Minitest::Test
     assert_equal 2, code, out
     assert_equal 'RESULT: SKIP WORKDIR over 0.001GB', out.lines.last.chomp
     assert_empty left
+  end
+
+  def test_repro_timeout_set_e
+    code, out, left = run_repro("pg_init\npg_start\nsleep 60\nresult OK x", head: "set -euo pipefail\n",
+                                                                         env: { 'REPRO_TIMEOUT' => '2' })
+    assert_equal 2, code, out
+    assert_equal 'RESULT: SKIP timeout after 2s', out.lines.last.chomp
+    assert_empty left
+  end
+
+  def test_repro_outer_kill_reaches_inner
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    code, out, left = run_repro("pg_init\npg_start\nsleep 60\nresult OK x", prefix: %w[timeout 3],
+                                                                         env: { 'REPRO_TIMEOUT' => '60' })
+    assert_equal 124, code, out
+    assert_empty left
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 20
+  end
+
+  def test_repro_from_stdin
+    code, out, = run_repro('result OK stdin', stdin: true)
+    assert_equal 0, code, out
+    assert_equal 'RESULT: OK stdin', out.lines.last.chomp
   end
 end
