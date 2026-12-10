@@ -783,6 +783,44 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def merged_http(calls)
+    msg = { 'id' => 1, 'created_at' => '2026-01-05T00:00:00Z', 'sender' => { 'name' => 'A', 'email' => 'a@x' } }
+    lambda do |url|
+      calls << url
+      case url
+      when 'https://hackorum.dev/topics/9/messages' then { 'location' => 'https://hackorum.dev/topics/44990' }
+      when 'https://hackorum.dev/topics/44990/messages' then JSON.generate('messages' => [msg])
+      end
+    end
+  end
+
+  def test_backfill_people_follows_merged_topic
+    Dir.mktmpdir do |dir|
+      v1, v2 = people_versions(dir)
+      calls = []
+      pauses = 0
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: merged_http(calls), pause: -> { pauses += 1 })
+      capture_io { assert_equal [v1, v2], fm.backfill_people }
+      assert_equal %w[A], JSON.parse(File.read(v2))['participants'].map { |p| p['name'] }
+      assert_equal %w[https://hackorum.dev/topics/9/messages https://hackorum.dev/topics/44990/messages], calls
+      assert_equal 2, pauses
+      assert_equal [{ 'name' => 'P', 'email' => 'p@x' }], JSON.parse(File.read(v1))['authors']
+    end
+  end
+
+  def test_merged_hackorum_only_has_no_authors
+    Dir.mktmpdir do |dir|
+      v1, = people_versions(dir)
+      File.delete(*Dir.glob(File.join(File.dirname(v1), 'patches', '*')))
+      File.write(File.join(File.dirname(v1), 'patches', '0001-x.patch'),
+                 "From abc Mon Sep 17 00:00:00 2001\nFrom: hackorum <git@hackorum.dev>\nSubject: [PATCH] x\n\nm\n---\n")
+      fm = FindingsMetadata.new(base_dir: dir, now: NOW, http: merged_http([]), pause: -> {})
+      capture_io { fm.backfill_people(only: /\At9\z/) }
+      assert_equal [], JSON.parse(File.read(v1))['authors']
+      assert_equal %w[A], JSON.parse(File.read(v1))['participants'].map { |p| p['name'] }
+    end
+  end
+
   def test_commit_people_cli
     Dir.mktmpdir do |dir|
       pdir = write_project(dir, 'postgres', "name: postgres\n")

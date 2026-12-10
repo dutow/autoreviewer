@@ -176,9 +176,19 @@ class FindingsMetadata
     @messages_cache ||= {}
     return @messages_cache[numeric] if @messages_cache.key?(numeric)
 
-    url = "https://hackorum.dev/topics/#{numeric}/messages"
     @pause.call
-    body = @http ? @http.call(url) : fetch_page(url)
+    body = fetch_raw("https://hackorum.dev/topics/#{numeric}/messages")
+    if body.is_a?(Hash)
+      target = body['location']
+      if (m = URI(target).path.match(%r{\A/topics/(\d+)/?\z}))
+        (@merged_topics ||= {})[numeric] = true
+        @pause.call
+        body = fetch_raw("https://hackorum.dev/topics/#{m[1]}/messages")
+      else
+        body = @http ? @http.call(target) : fetch_page(target)
+      end
+    end
+    body = nil unless body.is_a?(String)
     messages = body && JSON.parse(body)['messages']
     @messages_cache[numeric] = messages.is_a?(Array) ? messages : nil
   rescue JSON::ParserError, TypeError
@@ -376,7 +386,10 @@ class FindingsMetadata
     return nil unless messages.is_a?(Array)
 
     people = ReviewRun::People
-    authors = people.hackorum_only?(texts) ? [people.poster(messages, version)].compact : people.from_patches(texts)
+    authors = if !people.hackorum_only?(texts) then people.from_patches(texts)
+              elsif @merged_topics&.key?(numeric) then []
+              else [people.poster(messages, version)].compact
+              end
     { 'authors' => authors, 'participants' => people.from_messages(messages, reviewed_at) }
   end
 
@@ -393,6 +406,20 @@ class FindingsMetadata
     title = CGI.unescapeHTML(CGI.unescapeHTML(m[1])).gsub(/\s+/, ' ').strip
     title = title.sub(/\APostgreSQL:\s*/, '').sub(/\s*-\s*Hackorum\z/, '')
     title.empty? ? nil : title
+  end
+
+  # body, {'location' => absolute url} for a redirect, or nil
+  def fetch_raw(url)
+    return @http.call(url) if @http
+
+    res = Net::HTTP.get_response(URI(url))
+    case res
+    when Net::HTTPRedirection then { 'location' => URI.join(url, res['location']).to_s }
+    when Net::HTTPSuccess then res.body
+    end
+  rescue StandardError => e
+    warn "findings-metadata: fetch failed #{url}: #{e.message}"
+    nil
   end
 
   def fetch_page(url, limit = 5)
