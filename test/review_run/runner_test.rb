@@ -340,6 +340,12 @@ class RunnerTest < Minitest::Test
     assert_match(/claude killed: timeout after 1s/, output)
   end
 
+  def test_session_timeout_default_and_override
+    assert_equal 21_600, runner.send(:session_timeout, 'p')
+    project_yaml('session_timeout' => 600)
+    assert_equal 600, runner.send(:session_timeout, 'p')
+  end
+
   def test_low_disk_kills_phase
     ReviewRun::ProcTree.subreaper!
     ENV['REVIEW_MIN_FREE_GB'] = '1000000000'

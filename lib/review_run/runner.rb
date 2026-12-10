@@ -25,6 +25,7 @@ module ReviewRun
     GIT_RETRIES = 5
     GIT_RETRY_WAIT = 2
     LIMIT_RETRIES = 5
+    SESSION_TIMEOUT = 6 * 3600
     LIMIT_GRACE = 120
     LIMIT_FALLBACK_WAIT = 3600
     LIMIT_MIN_WAIT = 300
@@ -701,9 +702,9 @@ module ReviewRun
 
     def session_timeout(project)
       config = YAML.safe_load_file(File.join(project_dir(project), 'project.yaml')) || {}
-      config.dig('review', 'session_timeout') || 7200
+      config.dig('review', 'session_timeout') || SESSION_TIMEOUT
     rescue SystemCallError, Psych::Exception
-      7200
+      SESSION_TIMEOUT
     end
 
     # detached processes the agent left behind; this process is their subreaper in bin/review-run
