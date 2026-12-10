@@ -116,6 +116,15 @@ class ClientTest < Minitest::Test
     assert e.transient?
   end
 
+  def test_get_non_object_body_is_transient_bad_json
+    ['<html>', '', '[1]'].each do |b|
+      e = assert_raises(HackorumPublish::Error) { client(Fake.new { [200, {}, b] }).get('/a') }
+      assert_equal 0, e.status
+      assert_equal 'bad_json', e.code
+      assert e.transient?
+    end
+  end
+
   def test_network_error_is_status_zero
     c = HackorumPublish::Client.new(api: API, http: ->(*) { raise Errno::ECONNREFUSED })
     e = assert_raises(HackorumPublish::Error) { c.get('/a') }
@@ -161,11 +170,10 @@ class ClientTest < Minitest::Test
       cursor = URI.decode_www_form(uri.query.to_s).to_h['cursor']
       idx = cursor ? cursor.to_i : 0
       nxt = idx + 1 < pages.size ? (idx + 1).to_s : nil
-      hdrs = {}
       if redirect && uri.path.include?('/topics/123/')
         [301, { 'Location' => uri.to_s.sub('/topics/123/', '/topics/456/') }, '']
       else
-        json(200, { 'data' => pages[idx], 'next_cursor' => nxt }, hdrs)
+        json(200, { 'data' => pages[idx], 'next_cursor' => nxt })
       end
     end
   end

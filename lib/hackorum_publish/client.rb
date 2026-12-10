@@ -56,7 +56,10 @@ module HackorumPublish
           @sleep.call([headers['retry-after'].to_i, MAX_RETRY_AFTER].min)
           next
         end
-        return Response.new(parse(status, body), redirected)
+        parsed = parse(status, body)
+        raise Error.new(0, 'bad_json') unless parsed.is_a?(Hash)
+
+        return Response.new(parsed, redirected)
       end
     ensure
       @last_get = now
