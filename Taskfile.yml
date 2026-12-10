@@ -139,6 +139,11 @@ tasks:
     desc: 'Remove builds and review worktrees older than REVIEW_PRUNE_DAYS: task prune -- [--dry-run] [--days N]'
     cmds: ['{{.COMPOSE}} run --rm --no-deps review-queue bin/review-prune {{.CLI_ARGS}}']
 
+  hackorum-backfill:
+    desc: 'Publish recent finished reviews to hackorum (dry run unless --apply): task hackorum-backfill -- <project> [--days N] [--apply]'
+    dotenv: ['.env']
+    cmds: ['{{.COMPOSE}} exec review-queue bin/hackorum-backfill {{.CLI_ARGS}}']
+
   replay:
     desc: 'Replay a past review in tmux: task replay -- [--agent NAME] <project> <topic> <vN> <route>'
     dotenv: ['.env']
@@ -162,4 +167,5 @@ tasks:
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/publisher_test.rb'
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/git_tree_test.rb'
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/sweep_test.rb'
+      - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/backfill_test.rb'
 

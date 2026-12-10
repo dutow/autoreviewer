@@ -73,4 +73,14 @@ class GitTreeTest < Minitest::Test
   def test_empty_when_no_findings_dir
     assert_equal({}, tree.latest_versions('postgres'))
   end
+
+  def test_all_versions_groups_descending
+    write_review_file('postgres', 't1', 2, 'a', '1')
+    write_review_file('postgres', 't1', 10, 'a', '1')
+    write_review_file('postgres', 't2', 1, 'a', '1')
+    write_review_file('postgres', 'c0abc', 1, 'a', '1')
+    commit_all
+    push_repo
+    assert_equal({ 't1' => [10, 2], 't2' => [1] }, tree.all_versions('postgres'))
+  end
 end

@@ -482,6 +482,24 @@ There is no unpublish.
 
 State lives in `state/hackorum-publish.state` (`HACKORUM_PUBLISH_STATE` overrides it), keyed by project: `since`, `trees`, `published`, `errors`, `patchsets`.
 
+#### Backfill
+
+The poller never sends history, so after enabling, run the backfill once for the recent reviews:
+
+```
+task hackorum-backfill -- postgres --days 30
+```
+
+It is a dry run by default: it logs a decision per topic and the payload it would send, and sends nothing.
+Inspect the output, then run it again with `--apply` to send for real.
+`--days N` (default 30) limits it to reviews newer than N days.
+It looks at the newest finished version of each `t<id>` topic.
+It skips reviews older than `--days`, topics already committed on hackorum, and versions already sent unchanged.
+Topics with only some patches committed are still sent.
+It uses the same state file as the poller, so the poller and later backfill runs keep the sent versions in sync.
+The API is called at most once per second.
+401 and 403 stop the run; network errors and 5xx count as `retry`, so a rerun picks them up.
+
 ## Generic build hooks (reference, from the example workspace)
 
 These live in `examples/workspace/bin/` and are worth knowing about before writing a new build hook from scratch.

@@ -29,6 +29,12 @@ module HackorumPublish
       list.sort.reverse
     end
 
+    def all_versions(project_dir)
+      result = Hash.new { |h, k| h[k] = [] }
+      each_version(project_dir) { |topic, version, _| result[topic] << version }
+      result.transform_values { |v| v.sort.reverse }.to_h
+    end
+
     def reader(project_dir, topic, version)
       base = "#{project_dir}/findings/#{topic}/v#{version}"
       lambda do |relpath|

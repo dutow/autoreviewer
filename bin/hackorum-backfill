@@ -1,0 +1,72 @@
+#!/usr/bin/env ruby
+# Usage: hackorum-backfill <project> [--days N] [--apply]
+require 'optparse'
+require 'yaml'
+require_relative '../lib/hackorum_publish'
+
+HACKORUM_API = 'https://hackorum.dev/api/v1'.freeze
+
+def env_or(name, default)
+  v = ENV[name].to_s
+  v.empty? ? default : v
+end
+
+def abort_with(msg)
+  warn "hackorum-backfill: #{msg}"
+  exit 1
+end
+
+days = 30
+apply = false
+parser = OptionParser.new do |o|
+  o.banner = 'Usage: hackorum-backfill <project> [--days N] [--apply]'
+  o.on('--days N', Integer, 'only reviews newer than N days (default 30)') { |v| days = v }
+  o.on('--apply', 'send for real (default is a dry run)') { apply = true }
+end
+begin
+  parser.parse!
+rescue OptionParser::ParseError => e
+  abort_with("#{e.message}\n#{parser.help}")
+end
+project = ARGV.shift
+abort_with(parser.help) if project.nil? || !ARGV.empty?
+abort_with('--days must be positive') unless days.positive?
+
+base = File.expand_path('..', __dir__)
+workspace = File.expand_path(env_or('WORKSPACE_DIR', File.join(base, 'workspace')))
+found = Dir.glob(File.join(workspace, '*', 'project.yaml')).sort.filter_map do |yaml|
+  cfg = YAML.safe_load_file(yaml)
+  next unless cfg.is_a?(Hash)
+
+  dir = File.basename(File.dirname(yaml))
+  name = cfg['name'].is_a?(String) ? cfg['name'] : dir
+  [name, dir, cfg] if name == project
+end.first
+abort_with("no project #{project} under #{workspace}") unless found
+_, dir_name, cfg = found
+
+hp = cfg['hackorum_publish']
+abort_with("#{project}: hackorum_publish not enabled") unless hp.is_a?(Hash) && hp['enabled'] == true
+site_url = hp['site_url'].to_s.chomp('/')
+abort_with("#{project}: hackorum_publish.site_url not set") if site_url.empty?
+
+token = ENV['HACKORUM_REVIEW_TOKEN'].to_s
+abort_with('HACKORUM_REVIEW_TOKEN not set') if apply && token.empty?
+
+ref = HackorumPublish::GitTree.upstream(workspace)
+abort_with('workspace has no upstream branch') unless ref
+
+state_dir = File.expand_path(env_or('STATE_DIR', File.join(base, 'state')))
+state = HackorumPublish::State.new(env_or('HACKORUM_PUBLISH_STATE', File.join(state_dir, 'hackorum-publish.state')))
+log = ->(m) { puts m }
+client = HackorumPublish::Client.new(api: env_or('HACKORUM_API', HACKORUM_API), token: token, min_interval: 1.0)
+publisher = HackorumPublish::Publisher.new(project: project, site_url: site_url, client: client,
+                                           state: state, log: log, apply: apply)
+tree = HackorumPublish::GitTree.new(repo: workspace, ref: ref)
+
+puts "#{project}: backfill #{apply ? 'APPLY' : 'dry run'}, last #{days} days, ref #{ref}"
+counts = HackorumPublish::Backfill.new(project: project, project_dir_name: dir_name, tree: tree, client: client,
+                                       publisher: publisher, log: log).run(days: days)
+puts "#{project}: done #{counts.sort.map { |k, v| "#{k}=#{v}" }.join(' ')}"
+puts 'dry run, nothing sent; rerun with --apply' unless apply
+exit 1 if counts[:auth_error].to_i.positive?

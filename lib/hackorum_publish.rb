@@ -1,3 +1,4 @@
+require_relative 'hackorum_publish/backfill'
 require_relative 'hackorum_publish/client'
 require_relative 'hackorum_publish/git_tree'
 require_relative 'hackorum_publish/patchsets'
