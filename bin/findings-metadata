@@ -31,7 +31,7 @@ class FindingsMetadata
     @pause = pause || -> { sleep 0.5 }
   end
 
-  def write_topic(project_yaml, topic)
+  def write_topic(project_yaml, topic, completed: nil)
     project_dir = File.expand_path(File.dirname(project_yaml))
     config = YAML.safe_load_file(project_yaml)
     project = config['name'] || File.basename(project_dir)
@@ -44,6 +44,7 @@ class FindingsMetadata
 
     existing = read_json(File.join(vdir, 'metadata.json'))
     reviewed_at = parse_time(existing['reviewed_at']) || parse_time(now_iso)
+    sources['completed_at'] = { start: nil, done: now_iso }.fetch(completed) { existing['completed_at'] } if completed
     sources['people'] = safe_people_for(project_dir, topic, vdir, version.to_i, reviewed_at)
     out = write_version_dir(vdir, project, topic, version.to_i, sources)
     write_credits(vdir)
@@ -350,7 +351,7 @@ class FindingsMetadata
 
   private
 
-  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at authors participants].freeze
+  KEY_ORDER = %w[project topic version title source_url hackorum_url head_commit base_commit reviewed_at completed_at authors participants].freeze
 
   def canonical(data)
     ordered = KEY_ORDER.each_with_object({}) { |k, h| h[k] = data[k] unless data[k].nil? }
@@ -448,6 +449,7 @@ class FindingsMetadata
       'head_commit' => sources['head_commit'] || existing['head_commit'],
       'base_commit' => sources['base_commit'] || existing['base_commit'],
       'reviewed_at' => existing['reviewed_at'] || sources['reviewed_at'] || now_iso,
+      'completed_at' => sources.key?('completed_at') ? sources['completed_at'] : existing['completed_at'],
       'authors' => sources.dig('people', 'authors') || existing['authors'],
       'participants' => sources.dig('people', 'participants') || existing['participants']
     }.compact
@@ -543,10 +545,11 @@ if __FILE__ == $0
     FindingsMetadata.new(base_dir: base_dir).backfill_counts
   else
     idx = ARGV.index('--project')
+    completed = ARGV.include?('--start') ? :start : (:done if ARGV.include?('--completed'))
     unless idx && ARGV[idx + 1] && ARGV[idx + 2]
-      abort 'usage: findings-metadata --project <project.yaml> <topic> | --backfill | --backfill-titles | ' \
+      abort 'usage: findings-metadata --project <project.yaml> <topic> [--start|--completed] | --backfill | --backfill-titles | ' \
             '--backfill-counts | --backfill-credits | --backfill-people | --commit-people --project <project.yaml>'
     end
-    exit 1 unless FindingsMetadata.new(base_dir: base_dir).write_topic(ARGV[idx + 1], ARGV[idx + 2])
+    exit 1 unless FindingsMetadata.new(base_dir: base_dir).write_topic(ARGV[idx + 1], ARGV[idx + 2], completed: completed)
   end
 end

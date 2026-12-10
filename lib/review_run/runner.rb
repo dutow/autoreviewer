@@ -942,7 +942,7 @@ module ReviewRun
 
     def finish(rv, usage)
       run_findings_tool(rv, 'findings-build') if format2?(rv)
-      run_findings_tool(rv, 'findings-metadata')
+      run_findings_tool(rv, 'findings-metadata', '--completed')
       return fail_review(rv.project, rv.topic, 'could not commit usage.json') unless save_usage(rv, usage, done: true)
 
       say "=== review #{rv.project}/#{rv.topic} done"
@@ -967,8 +967,8 @@ module ReviewRun
       commit([File.join(rv.outdir, 'usage.json')] + paths, "review(#{rv.topic}): add usage")
     end
 
-    def run_findings_tool(rv, name)
-      out, st = Open3.capture2e(File.join(@base_dir, 'bin', name), '--project', rv.yaml, rv.topic)
+    def run_findings_tool(rv, name, *extra)
+      out, st = Open3.capture2e(File.join(@base_dir, 'bin', name), '--project', rv.yaml, rv.topic, *extra)
       out.each_line { |l| @out.print "  #{l}" }
       say "WARNING: #{name} failed (continuing)" unless st.success?
     rescue SystemCallError => e

@@ -44,6 +44,41 @@ class FindingsMetadataTest < Minitest::Test
     end
   end
 
+  def completed_fixture(dir)
+    pdir = write_project(dir, 'postgres', "name: postgres\n")
+    write_json(File.join(pdir, 'review', 't1', 'metadata.json'), 'version' => 3)
+    vdir = File.join(pdir, 'findings', 't1', 'v3')
+    write_json(File.join(vdir, 'metadata.json'), 'reviewed_at' => '2026-12-01T00:00:00Z',
+                                                  'completed_at' => '2026-12-01T00:00:00Z')
+    [File.join(pdir, 'project.yaml'), vdir]
+  end
+
+  def test_write_topic_keeps_completed_at
+    with_workspace do |fm, dir|
+      yaml, = completed_fixture(dir)
+      data = JSON.parse(File.read(fm.write_topic(yaml, 't1')))
+      assert_equal '2026-12-01T00:00:00Z', data['completed_at']
+    end
+  end
+
+  def test_write_topic_start_drops_completed_at
+    with_workspace do |fm, dir|
+      yaml, = completed_fixture(dir)
+      data = JSON.parse(File.read(fm.write_topic(yaml, 't1', completed: :start)))
+      refute data.key?('completed_at')
+    end
+  end
+
+  def test_write_topic_done_sets_completed_at
+    with_workspace do |fm, dir|
+      yaml, = completed_fixture(dir)
+      data = JSON.parse(File.read(fm.write_topic(yaml, 't1', completed: :done)))
+      assert_equal NOW.utc.iso8601, data['completed_at']
+      keys = data.keys
+      assert_equal 'completed_at', keys[keys.index('reviewed_at') + 1]
+    end
+  end
+
   def test_write_topic_survives_bad_people_sources
     with_workspace do |fm, dir|
       pdir = write_project(dir, 'postgres', "name: postgres\n")

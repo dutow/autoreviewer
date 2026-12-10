@@ -30,7 +30,7 @@ module ReviewRun
       log "Findings dir ready: #{rel}"
 
       meta_cmd = [File.join(base_dir, 'bin', 'findings-metadata'),
-                  '--project', File.join(project_dir, 'project.yaml'), topic]
+                  '--project', File.join(project_dir, 'project.yaml'), topic, '--start']
       log 'WARNING: findings-metadata failed (continuing)' unless system(*meta_cmd)
 
       rel

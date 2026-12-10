@@ -64,6 +64,7 @@ class RunnerTest < Minitest::Test
         puts "findings-metadata: wrote /elsewhere/metadata.json"
         exit 0
       end
+      File.open(File.join(File.dirname(__FILE__), 'argv.log'), 'a') { |f| f.puts ARGV.join(' ') }
       dir = File.join(File.dirname(ARGV[1]), 'findings', ARGV[2], 'v2')
       File.write(File.join(dir, 'metadata.json'), JSON.generate('stub' => true) + "\\n")
     RB
@@ -242,6 +243,12 @@ class RunnerTest < Minitest::Test
     assert run_topic, output
     assert_equal %w[a b c], calls.map { |c| c['phase'] }
     assert_equal %w[limit ok ok ok], usage['phases'].map { |p| p['status'] }
+  end
+
+  def test_finish_marks_completed
+    assert run_topic, output
+    lines = File.readlines(File.join(@base, 'bin', 'argv.log'), chomp: true)
+    assert_match(/ t1 --completed\z/, lines.last)
   end
 
   def test_finished_review_without_usage_creates_none

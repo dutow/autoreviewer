@@ -12,7 +12,7 @@ class FindingsDirTest < Minitest::Test
       proj = File.join(root, 'proj')
       FileUtils.mkdir_p([File.join(base, 'bin'), proj])
       stub = File.join(base, 'bin', 'findings-metadata')
-      File.write(stub, "#!/bin/sh\nexit 0\n")
+      File.write(stub, "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/argv\"\nexit 0\n")
       File.chmod(0o755, stub)
       yield base, proj
     end
@@ -29,6 +29,7 @@ class FindingsDirTest < Minitest::Test
       link = File.join(proj, 'current-reviews', 't')
       assert_equal '../findings/t/v3', File.readlink(link)
       assert File.directory?(link)
+      assert_match(/ t --start\z/, File.read(File.join(base, 'bin', 'argv')).strip)
     end
   end
 
