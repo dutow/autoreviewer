@@ -89,6 +89,9 @@ module ReviewRun
       raise RunError, 'could not prepare findings dir' unless rel
 
       rv.outdir = File.join(project, rel)
+      unless commit([File.join(rv.outdir, 'metadata.json')], "review(#{topic}): start (runner)")
+        say "WARNING: could not commit #{File.join(rv.outdir, 'metadata.json')} (continuing)"
+      end
       outdir_abs = File.join(@workspace_dir, rv.outdir)
       usage = Usage.new(path: File.join(outdir_abs, 'usage.json'), route: rv.route,
                         claude_version: version('claude'), out: @out, agent_mode: rv.agents.mode,

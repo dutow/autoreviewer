@@ -251,6 +251,27 @@ class RunnerTest < Minitest::Test
     assert_match(/ t1 --completed\z/, lines.last)
   end
 
+  def test_start_commits_metadata_before_phases
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('metadata.json'), JSON.generate('completed_at' => '2026-12-01T00:00:00Z') + "\n")
+    git('add', '-f', OUT_REL)
+    git('commit', '-q', '-m', 'old review')
+    plan(default_plan.merge('a' => { 'write' => [] }))
+    refute run_topic
+    assert_equal ['old review', 'review(t1): start (runner)'], git('log', '--reverse', '--format=%s').lines.map(&:strip)[1, 2]
+    start = git('log', '--format=%H', '--fixed-strings', '--grep', 'review(t1): start (runner)').strip
+    assert_equal({ 'stub' => true }, JSON.parse(git('show', "#{start}:#{OUT_REL}/metadata.json")))
+  end
+
+  def test_start_commit_noop_when_unchanged
+    FileUtils.mkdir_p(outdir)
+    File.write(outdir('metadata.json'), JSON.generate('stub' => true) + "\n")
+    git('add', '-f', OUT_REL)
+    git('commit', '-q', '-m', 'old review')
+    assert run_topic, output
+    refute_includes git('log', '--format=%s'), 'review(t1): start (runner)'
+  end
+
   def test_finished_review_without_usage_creates_none
     FileUtils.mkdir_p(outdir)
     %w[a.md b.md c.md].each { |f| File.write(outdir(f), "done\n") }
