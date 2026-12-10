@@ -1217,32 +1217,39 @@ class ReviewPollHackorumTest < Minitest::Test
     end
   end
 
+  def with_token(value)
+    old = ENV['HACKORUM_REVIEW_TOKEN']
+    value ? ENV['HACKORUM_REVIEW_TOKEN'] = value : ENV.delete('HACKORUM_REVIEW_TOKEN')
+    yield
+  ensure
+    old ? ENV['HACKORUM_REVIEW_TOKEN'] = old : ENV.delete('HACKORUM_REVIEW_TOKEN')
+  end
+
   def test_publish_reviews_needs_token
     with_poller do |poller, proj|
-      ENV.delete('HACKORUM_REVIEW_TOKEN')
-      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      out = with_token(nil) do
+        capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      end
       assert_match(/WARNING: pg: HACKORUM_REVIEW_TOKEN not set/, out)
     end
   end
 
   def test_publish_reviews_needs_site_url
     with_poller do |poller, proj|
-      ENV['HACKORUM_REVIEW_TOKEN'] = 'hko_x'
-      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: '' })) }.first
+      out = with_token('hko_x') do
+        capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: '' })) }.first
+      end
       assert_match(/WARNING: pg: hackorum_publish.site_url not set/, out)
-    ensure
-      ENV.delete('HACKORUM_REVIEW_TOKEN')
     end
   end
 
   def test_publish_reviews_needs_upstream
     with_poller do |poller, proj|
-      ENV['HACKORUM_REVIEW_TOKEN'] = 'hko_x'
-      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      out = with_token('hko_x') do
+        capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      end
       assert_match(/WARNING: pg: .*no upstream/, out)
       refute File.exist?(File.join(poller.base_dir, 'state', 'hackorum-publish.state'))
-    ensure
-      ENV.delete('HACKORUM_REVIEW_TOKEN')
     end
   end
 

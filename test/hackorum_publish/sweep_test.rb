@@ -215,11 +215,29 @@ class SweepTest < Minitest::Test
     assert(@logs.any? { |l| l.include?('reviewer_disabled') })
   end
 
-  def test_other_errors_propagate
+  def test_topic_error_does_not_block_others
     seed
     add_review('t1', 1)
+    add_review('t2', 1)
     push
-    @pub.outcomes['t1'] = RuntimeError.new('boom')
-    assert_raises(RuntimeError) { sweep }
+    @pub.outcomes['t1'] = TypeError.new('boom')
+    sweep
+    assert_equal [['t1', 1, true], ['t2', 1, true]], @pub.calls
+    assert_equal %w[t2], st['trees'].keys
+    assert(@logs.any? { |l| l.include?('WARNING') && l.include?('t1 v1') && l.include?('boom') })
+  end
+
+  def test_unfinished_published_once_finished
+    seed
+    add_review('t1', 1, completed: false)
+    push
+    sweep
+    assert_empty @pub.calls
+    assert_equal pushed_trees, st['trees']
+    add_review('t1', 1)
+    push
+    sweep
+    assert_equal [['t1', 1, true]], @pub.calls
+    assert_equal pushed_trees, st['trees']
   end
 end

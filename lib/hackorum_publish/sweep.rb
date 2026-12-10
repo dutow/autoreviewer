@@ -27,8 +27,16 @@ module HackorumPublish
         latest.sort.each do |topic, v|
           next if trees[topic] == v[:tree]
 
-          outcome = evaluate(topic, v[:version], since)
-          seen[topic] = v[:tree] unless outcome == :retry
+          outcome = begin
+            evaluate(topic, v[:version], since)
+          rescue Error => e
+            raise if e.auth?
+
+            fail_topic(topic, v[:version], e)
+          rescue StandardError => e
+            fail_topic(topic, v[:version], e)
+          end
+          seen[topic] = v[:tree] unless %i[retry crashed].include?(outcome)
         end
       rescue Error => e
         raise unless e.auth?
@@ -67,6 +75,11 @@ module HackorumPublish
       return skip(topic, version, 'not finished') unless marked || (legacy && Payload.finished?(read: read, marker: false))
 
       @publisher.publish(topic, version, read, marker: !legacy)
+    end
+
+    def fail_topic(topic, version, err)
+      @log.call("WARNING: #{@project} #{topic} v#{version}: #{err.class}: #{err.message}")
+      :crashed
     end
 
     def skip(topic, version, why)
