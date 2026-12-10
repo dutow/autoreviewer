@@ -101,6 +101,14 @@ class CarryTest < Minitest::Test
     assert_operator port.to_i, :>, 0
   end
 
+  def test_repro_timeout_passed
+    finding('F001')
+    seen = File.join(@ws, 'seen')
+    script('F001', "echo \"$REPRO_TIMEOUT\" > #{seen}; exit 0")
+    carry(master_pgbin: nil, timeout: 7).run
+    assert_equal '7', File.read(seen).chomp
+  end
+
   def test_timeout_kills_group
     finding('F001')
     pidf = File.join(@ws, 'pid')

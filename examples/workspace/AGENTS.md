@@ -27,3 +27,4 @@ Adding or configuring a project - full layout, `project.yaml`, hook contracts, c
 - Findings are generated locally as files only - never posted automatically to GitHub or mailing lists.
 - Completion is signalled by the runner: `bin/review-run` touches the done file when it ends, so review commands and phases do not signal completion themselves.
 - Each phase of a queued review runs as a separate headless session. A phase must not start background agents or background tasks, and must wait for all its subagents to finish before it ends.
+- Run every ad hoc test, server or benchmark command under `timeout` (e.g. `timeout 300 ...`), and never leave a server or loop running after the command ends. Reproducers sourcing `repro-lib.sh` already have the limit built in.

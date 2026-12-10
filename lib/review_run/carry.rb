@@ -144,7 +144,7 @@ module ReviewRun
       workdir = Dir.mktmpdir('repro')
       log = "#{workdir}.log"
       env = ENV.keys.grep(/\APG/).to_h { |k| [k, nil] }
-      env.merge!('PGBIN' => pgbin, 'WORKDIR' => workdir, 'PGPORT' => free_port.to_s)
+      env.merge!('PGBIN' => pgbin, 'WORKDIR' => workdir, 'PGPORT' => free_port.to_s, 'REPRO_TIMEOUT' => @timeout.to_s)
       pid = Process.spawn(env, 'bash', script, chdir: outdir_abs, pgroup: true,
                                                %i[out err] => log)
       status = wait_with_deadline(pid)

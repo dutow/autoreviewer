@@ -95,8 +95,9 @@ class PostgresFindingsRouteTest < Minitest::Test
 
   # sample script sourcing the lib with the prompt's line: in a git repo laid out like the workspace,
   # or (draft) in a plain dir with REPRO_LIB
-  def run_repro(body, draft: false)
+  def run_repro(body, draft: false, env: {})
     bin = pgbin
+    extra = env
     source = File.read(PROMPT)[/^source "\$\{REPRO_LIB:-\$\(git .*repro-lib\.sh\}"$/]
     refute_nil source, 'prompt shows the source line'
     Dir.mktmpdir do |root|
@@ -117,7 +118,7 @@ class PostgresFindingsRouteTest < Minitest::Test
       File.write(script, "#!/bin/bash\n#{source}\n#{body}\n")
       work = File.join(root, 'work')
       FileUtils.mkdir_p(work)
-      env.merge!('PGBIN' => bin, 'WORKDIR' => work, 'PGPORT' => free_port.to_s)
+      env.merge!('PGBIN' => bin, 'WORKDIR' => work, 'PGPORT' => free_port.to_s, **extra)
       output, st = Open3.capture2e(env, 'bash', script, chdir: out)
       left = Dir.glob(File.join(work, '**', 'postmaster.pid'))
       [st.exitstatus, output, left]
@@ -182,6 +183,29 @@ class PostgresFindingsRouteTest < Minitest::Test
       result OK "two nodes"
     SH
     assert_equal 0, code, out
+    assert_empty left
+  end
+
+  def test_repro_timeout
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    code, out, left = run_repro("pg_init\npg_start\nsleep 60\nresult OK x", env: { 'REPRO_TIMEOUT' => '2' })
+    assert_equal 2, code, out
+    assert_equal 'RESULT: SKIP timeout after 2s', out.lines.last.chomp
+    assert_equal 1, out.scan('timeout after').size
+    assert_empty left
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 20
+  end
+
+  def test_repro_workdir_cap
+    code, out, left = run_repro(<<~SH, env: { 'REPRO_MAX_GB' => '0.001', 'REPRO_CHECK_INTERVAL' => '0.2' })
+      pg_init
+      pg_start
+      dd if=/dev/zero of="$WORKDIR/big" bs=1M count=20 2>/dev/null
+      sleep 60
+      result OK x
+    SH
+    assert_equal 2, code, out
+    assert_equal 'RESULT: SKIP WORKDIR over 0.001GB', out.lines.last.chomp
     assert_empty left
   end
 end
