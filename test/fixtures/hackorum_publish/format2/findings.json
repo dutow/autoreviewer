@@ -1,0 +1,164 @@
+{
+  "format": 2,
+  "severity": {
+    "BUG": 0,
+    "LIKELY_BUG": 0,
+    "SUSPICIOUS": 0,
+    "RISKY": 1,
+    "NITPICK": 1,
+    "TYPO": 0
+  },
+  "post": 0,
+  "fyi": 2,
+  "withdrawn": 0,
+  "findings": [
+    {
+      "id": "F001",
+      "title": "A background REPACK job prevents the table owner from signaling its decoding worker",
+      "kind": "code",
+      "severity": "BUG",
+      "post": "FYI",
+      "state": "fixed",
+      "list": "fixed",
+      "verified": "repro",
+      "repro": "tests/F001.sh",
+      "found_by": [
+        "codex"
+      ],
+      "history": [
+        {
+          "v": 1,
+          "repro": 1,
+          "state": "open"
+        },
+        {
+          "v": 4,
+          "repro": 0,
+          "state": "fixed"
+        },
+        {
+          "v": 5,
+          "repro": 0,
+          "state": "fixed"
+        }
+      ],
+      "section": "fixed"
+    },
+    {
+      "id": "F002",
+      "title": "The parallel autovacuum TAP test omits the Windows login mappings for its three roles",
+      "kind": "code",
+      "severity": "BUG",
+      "post": "FYI",
+      "state": "fixed",
+      "list": "new",
+      "verified": "repro",
+      "repro": "tests/F002.sh",
+      "found_by": [
+        "codex"
+      ],
+      "history": [
+        {
+          "v": 1,
+          "repro": 1,
+          "state": "open"
+        },
+        {
+          "v": 4,
+          "repro": 0,
+          "state": "fixed"
+        },
+        {
+          "v": 5,
+          "repro": 0,
+          "state": "fixed"
+        }
+      ],
+      "section": "fixed"
+    },
+    {
+      "id": "F003",
+      "title": "pg_signal_backend() reads lockGroupLeader and leader fields without holding ProcArrayLock or preventing reloads",
+      "kind": "code",
+      "severity": "RISKY",
+      "post": "FYI",
+      "state": "open",
+      "list": "new",
+      "verified": "reading",
+      "repro": null,
+      "found_by": [
+        "agy"
+      ],
+      "history": [
+        {
+          "v": 1,
+          "repro": null,
+          "state": "open"
+        },
+        {
+          "v": 4,
+          "repro": null,
+          "state": "open"
+        },
+        {
+          "v": 5,
+          "repro": null,
+          "state": "open"
+        }
+      ],
+      "section": "trivial"
+    },
+    {
+      "id": "F004",
+      "title": "Predefined role documentation for pg_signal_autovacuum_worker does not mention parallel workers",
+      "kind": "code",
+      "severity": "NITPICK",
+      "post": "FYI",
+      "state": "open",
+      "list": "new",
+      "verified": "reading",
+      "repro": null,
+      "found_by": [
+        "agy"
+      ],
+      "history": [
+        {
+          "v": 1,
+          "repro": null,
+          "state": "open"
+        },
+        {
+          "v": 4,
+          "repro": null,
+          "state": "open"
+        },
+        {
+          "v": 5,
+          "repro": null,
+          "state": "open"
+        }
+      ],
+      "section": "trivial"
+    }
+  ],
+  "credits": {
+    "claude": {
+      "reported": 0,
+      "unique": 0,
+      "post": 0,
+      "withdrawn": 0
+    },
+    "codex": {
+      "reported": 0,
+      "unique": 0,
+      "post": 0,
+      "withdrawn": 0
+    },
+    "agy": {
+      "reported": 2,
+      "unique": 2,
+      "post": 0,
+      "withdrawn": 0
+    }
+  }
+}

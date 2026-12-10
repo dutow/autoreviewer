@@ -1,0 +1,11 @@
+{
+  "project": "postgres",
+  "topic": "t260247",
+  "version": 5,
+  "title": "[PG19] pg_signal_autovacuum_worker can't signal parallel autovacuum workers",
+  "source_url": "https://www.postgresql.org/message-id/flat/CAFoBUgLv5gxtp7Svt-9fAzdUTb%3DgHftEkVSP7D4jeSnhOfok3w%40mail.gmail.com",
+  "hackorum_url": "https://hackorum.dev/topics/260247",
+  "head_commit": "0e902cbe7a8467fac23c88d65ea676dcf7635e63",
+  "base_commit": "b312f9c658600835bcab532b035ad8c58d2b5acc",
+  "reviewed_at": "2026-12-10T19:42:35Z"
+}

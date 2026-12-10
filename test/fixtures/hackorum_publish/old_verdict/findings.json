@@ -1,0 +1,32 @@
+{
+  "severity": {
+    "BUG": 0,
+    "LIKELY_BUG": 0,
+    "SUSPICIOUS": 0,
+    "RISKY": 0,
+    "NITPICK": 1,
+    "TYPO": 0
+  },
+  "post": 1,
+  "fyi": 0,
+  "withdrawn": 0,
+  "findings": [
+    {
+      "title": "Comment claims all WAL for copied data is flushed; bulk_write.c files are a counterexample",
+      "section": "trivial",
+      "severity": "NITPICK",
+      "post": "POST-MINOR",
+      "found_by": [
+        "claude"
+      ]
+    }
+  ],
+  "credits": {
+    "claude": {
+      "reported": 1,
+      "unique": 0,
+      "post": 1,
+      "withdrawn": 0
+    }
+  }
+}

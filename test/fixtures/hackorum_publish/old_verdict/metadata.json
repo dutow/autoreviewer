@@ -1,0 +1,9 @@
+{
+  "project": "postgres",
+  "topic": "t139284",
+  "version": 14,
+  "title": "[BUG] Take a long time to reach consistent after pg_rewind",
+  "source_url": "https://www.postgresql.org/message-id/flat/tencent_A37630454CE614AFE640C56E33B4A0F0AE05%40qq.com",
+  "hackorum_url": "https://hackorum.dev/topics/139284",
+  "reviewed_at": "2026-11-19T17:56:52Z"
+}

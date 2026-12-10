@@ -1,0 +1,77 @@
+{
+  "severity": {
+    "BUG": 0,
+    "LIKELY_BUG": 1,
+    "SUSPICIOUS": 2,
+    "RISKY": 2,
+    "NITPICK": 0,
+    "TYPO": 1
+  },
+  "post": 0,
+  "fyi": 0,
+  "withdrawn": 0,
+  "findings": [
+    {
+      "title": "explain_planner_setup modifies caller's ExplainState during EXPLAIN commands",
+      "section": "confirmed",
+      "severity": "LIKELY_BUG",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    },
+    {
+      "title": "No sampling or nesting check in planner_setup_hook",
+      "section": "downgraded",
+      "severity": "SUSPICIOUS",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    },
+    {
+      "title": "NULL ParseState passed to ApplyExtensionExplainOption",
+      "section": "trivial",
+      "severity": "RISKY",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    },
+    {
+      "title": "check_explain_options only validates syntax, not option existence",
+      "section": "trivial",
+      "severity": "SUSPICIOUS",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    },
+    {
+      "title": "Trailing space in GUC long description",
+      "section": "trivial",
+      "severity": "TYPO",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    },
+    {
+      "title": "Missing test coverage for auto_explain.log_options GUC",
+      "section": "trivial",
+      "severity": "RISKY",
+      "post": null,
+      "found_by": [
+        "claude"
+      ]
+    }
+  ],
+  "credits": {
+    "claude": {
+      "reported": 6,
+      "unique": 0,
+      "post": 0,
+      "withdrawn": 0
+    }
+  }
+}

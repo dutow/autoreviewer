@@ -1,0 +1,9 @@
+{
+  "project": "postgres",
+  "topic": "t92146",
+  "version": 1,
+  "title": "Add custom EXPLAIN options support to auto_explain",
+  "source_url": "https://www.postgresql.org/message-id/flat/DHCYFNC0WIF4.3T1M8AUK0DG7T%40gmail.com",
+  "hackorum_url": "https://hackorum.dev/topics/92146",
+  "reviewed_at": "2026-06-15T15:36:27Z"
+}
