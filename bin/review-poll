@@ -10,6 +10,8 @@
 #        REVIEW_POLL_STATE    (state file, default <repo>/state/poll.state)
 #        REVIEW_POLL_COMMITS_NOW (bypass commit-review window+throttle once; don't export permanently)
 #        HACKORUM_API         (default https://hackorum.dev/api/v1)
+#        HACKORUM_REVIEW_TOKEN (reviewer token for hackorum_publish)
+#        HACKORUM_PUBLISH_STATE (default <state dir>/hackorum-publish.state)
 
 require 'json'
 require 'time'
@@ -20,6 +22,7 @@ require 'net/http'
 require 'uri'
 require 'set'
 require_relative '../lib/review_run/queue_state'
+require_relative '../lib/hackorum_publish'
 
 $stdout.sync = true
 
@@ -45,6 +48,7 @@ class ReviewPoll
     FileUtils.mkdir_p(File.dirname(@state_file))
     @queue_file = env_or('REVIEW_QUEUE_FILE', File.join(state_dir, 'queue'))
     @queue_processed_file = env_or('REVIEW_QUEUE_PROCESSED', File.join(state_dir, 'queue.processed'))
+    @publish_state_file = env_or('HACKORUM_PUBLISH_STATE', File.join(state_dir, 'hackorum-publish.state'))
     @interval = (ENV['REVIEW_POLL_INTERVAL'] || 180).to_i
     @once = once
     @state = load_state
@@ -73,8 +77,10 @@ class ReviewPoll
       next unless cfg && cfg.dig('poll', 'enabled') && cfg['base_branch']
       dir_name = File.basename(File.dirname(yaml))
       raw_name = cfg['name']
+      hp = cfg['hackorum_publish']
       {
         name:        raw_name.is_a?(String) ? raw_name : dir_name,
+        dir_name:    dir_name,
         source:      cfg['source'],
         prefix:      cfg['topic_prefix'] || 'pr',
         base_branch: cfg['base_branch'],
@@ -82,6 +88,7 @@ class ReviewPoll
         findings_dir: File.join(@projects_dir, dir_name, 'findings'),
         only_reviewed: cfg.dig('poll', 'only_reviewed') == true,
         hackorum:    cfg.dig('poll', 'hackorum') == true,
+        hackorum_publish: hp.is_a?(Hash) && hp['enabled'] == true ? { site_url: hp['site_url'].to_s.chomp('/') } : nil,
         commit_review: cfg['commit_review'],
         debounce_minutes: [(cfg.dig('poll', 'debounce_minutes') || DEBOUNCE_MINUTES_DEFAULT).to_i, 0].max,
       }
@@ -482,7 +489,7 @@ class ReviewPoll
   def run_once(projects: enabled_projects, fetch: method(:open_prs),
                enqueue: method(:enqueue_topic), refresh: method(:refresh_bases),
                enqueue_commits: method(:enqueue_commit_batch),
-               hackorum_fetch: method(:hackorum_get), now: Time.now)
+               hackorum_fetch: method(:hackorum_get), publish: method(:publish_reviews), now: Time.now)
     return if projects.empty?
     log "poll cycle: #{projects.map { |p| p[:name] }.join(', ')}"
     projects.each do |proj|
@@ -504,6 +511,13 @@ class ReviewPoll
           process_hackorum(proj, fetch: hackorum_fetch, enqueue: enqueue, now: now)
         rescue StandardError => e
           log "WARNING: #{proj[:name]}: hackorum step crashed: #{e.class}: #{e.message}"
+        end
+      end
+      if proj[:hackorum_publish]
+        begin
+          publish.call(proj)
+        rescue StandardError => e
+          log "WARNING: #{proj[:name]}: hackorum publish step crashed: #{e.class}: #{e.message}"
         end
       end
       next unless proj[:source]
@@ -561,6 +575,26 @@ class ReviewPoll
       end
       save_state
     end
+  end
+
+  def publish_reviews(proj)
+    site_url = proj[:hackorum_publish][:site_url]
+    return log("WARNING: #{proj[:name]}: hackorum_publish.site_url not set, hackorum publish skipped") if site_url.empty?
+
+    token = ENV['HACKORUM_REVIEW_TOKEN'].to_s
+    return log("WARNING: #{proj[:name]}: HACKORUM_REVIEW_TOKEN not set, hackorum publish skipped") if token.empty?
+
+    ref = HackorumPublish::GitTree.upstream(@workspace_dir)
+    return log("WARNING: #{proj[:name]}: workspace has no upstream branch, hackorum publish skipped") unless ref
+
+    client = HackorumPublish::Client.new(api: env_or('HACKORUM_API', HACKORUM_API), token: token)
+    state = HackorumPublish::State.new(@publish_state_file)
+    out = ->(m) { log m }
+    publisher = HackorumPublish::Publisher.new(project: proj[:name], site_url: site_url,
+                                               client: client, state: state, log: out)
+    tree = HackorumPublish::GitTree.new(repo: @workspace_dir, ref: ref)
+    HackorumPublish::Sweep.new(project: proj[:name], project_dir_name: proj[:dir_name], tree: tree,
+                               publisher: publisher, state: state, log: out).run
   end
 
   def run

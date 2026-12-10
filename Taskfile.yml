@@ -161,4 +161,5 @@ tasks:
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/state_test.rb'
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/publisher_test.rb'
       - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/git_tree_test.rb'
+      - '{{.COMPOSE}} run --rm --no-deps review-queue ruby test/hackorum_publish/sweep_test.rb'
 

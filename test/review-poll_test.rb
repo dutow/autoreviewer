@@ -878,6 +878,23 @@ class ReviewPollHackorumClientTest < Minitest::Test
     end
   end
 
+  def test_enabled_projects_reads_hackorum_publish
+    with_poller do |poller, dir|
+      write_project(dir, 'pgdir', "name: pg\nbase_branch: master\npoll:\n  enabled: true\n" \
+                                  "hackorum_publish:\n  enabled: true\n  site_url: https://s.example/\n")
+      write_project(dir, 'gh', "name: gh\nsource: o/gh\nbase_branch: main\npoll:\n  enabled: true\n" \
+                               "hackorum_publish:\n  enabled: 'yes'\n  site_url: https://x\n")
+      write_project(dir, 'off', "name: off\nbase_branch: main\n" \
+                                "hackorum_publish:\n  enabled: true\n  site_url: https://x\n")
+      by_name = poller.enabled_projects.to_h { |p| [p[:name], p] }
+      assert_equal %w[gh pg], by_name.keys.sort
+      assert_equal({ site_url: 'https://s.example' }, by_name['pg'][:hackorum_publish])
+      assert_equal 'pgdir', by_name['pg'][:dir_name]
+      assert_nil by_name['gh'][:hackorum_publish]
+      assert_equal 'gh', by_name['gh'][:dir_name]
+    end
+  end
+
   def test_parse_success
     with_poller do |poller, _|
       assert_equal({ 'data' => [] }, poller.hackorum_parse(200, '{"data":[]}'))
@@ -1172,6 +1189,60 @@ class ReviewPollHackorumTest < Minitest::Test
       poller.process_hackorum(proj, fetch: fetch, enqueue: enq(log), now: NOW)
       assert_equal [['pg', 't10']], log
       assert_equal 'c2', hk(poller)['cursor']
+    end
+  end
+
+  def test_run_once_calls_publish_only_when_enabled
+    with_poller do |poller, proj|
+      seeded(poller)
+      on = proj.merge(name: 'pg2', hackorum: false, hackorum_publish: { site_url: 'https://s' })
+      calls = []
+      poller.run_once(projects: [proj, on], refresh: ->(_p, _b) {}, enqueue: enq([]),
+                      hackorum_fetch: fake_fetch({ '/events?since=c1' => page([], 'c1') }, []),
+                      publish: ->(p) { calls << p[:name] }, now: NOW)
+      assert_equal ['pg2'], calls
+    end
+  end
+
+  def test_run_once_survives_publish_crash
+    with_poller do |poller, proj|
+      on = proj.merge(hackorum: false, source: 'o/pg', hackorum_publish: { site_url: 'https://s' })
+      out = capture_io do
+        poller.run_once(projects: [on], refresh: ->(_p, _b) {}, enqueue: enq([]),
+                        fetch: ->(_s) { [{ number: 1, head: 'aaa' }] },
+                        publish: ->(_p) { raise 'boom' }, now: NOW)
+      end.first
+      assert_match(/WARNING: pg: hackorum publish step crashed: RuntimeError: boom/, out)
+      assert_equal({ 't1' => 'aaa' }, poller.state['pg'])
+    end
+  end
+
+  def test_publish_reviews_needs_token
+    with_poller do |poller, proj|
+      ENV.delete('HACKORUM_REVIEW_TOKEN')
+      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      assert_match(/WARNING: pg: HACKORUM_REVIEW_TOKEN not set/, out)
+    end
+  end
+
+  def test_publish_reviews_needs_site_url
+    with_poller do |poller, proj|
+      ENV['HACKORUM_REVIEW_TOKEN'] = 'hko_x'
+      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: '' })) }.first
+      assert_match(/WARNING: pg: hackorum_publish.site_url not set/, out)
+    ensure
+      ENV.delete('HACKORUM_REVIEW_TOKEN')
+    end
+  end
+
+  def test_publish_reviews_needs_upstream
+    with_poller do |poller, proj|
+      ENV['HACKORUM_REVIEW_TOKEN'] = 'hko_x'
+      out = capture_io { poller.publish_reviews(proj.merge(dir_name: 'pg', hackorum_publish: { site_url: 'https://s' })) }.first
+      assert_match(/WARNING: pg: .*no upstream/, out)
+      refute File.exist?(File.join(poller.base_dir, 'state', 'hackorum-publish.state'))
+    ensure
+      ENV.delete('HACKORUM_REVIEW_TOKEN')
     end
   end
 

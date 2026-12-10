@@ -439,6 +439,49 @@ The webapp lists `c<hex>` topics of a project with a `commit_review` section as 
 The ledger `<name>/commit-reviews.log` (gitignored) records each reviewed commit: one line per commit, format `<timestamp> <sha> CLEAN|FLAGGED <agent> <subject>` (older lines have no agent).
 The poller's own progress is tracked in `state/poll.state`.
 
+### Hackorum publishing (optional)
+
+A poll-enabled project can publish its finished reviews to hackorum.dev through the agentic review API, so each patchset links to its review on the public site:
+
+```yaml
+hackorum_publish:
+  enabled: true
+  site_url: https://autoreviewer.hackorum.dev
+```
+
+`site_url` is the public findings site; review links are `<site_url>/p/<project>/t/<topic>/v/<N>`.
+The reviewer token goes into `.env` as `HACKORUM_REVIEW_TOKEN` (an `hko_...` token of the hackorum reviewer), never into the workspace.
+`HACKORUM_API` overrides the API base, as for polling.
+Enabled without a token or `site_url`, the poller logs a warning each cycle and publishes nothing.
+
+Before enabling, create the category map by hand in the reviewer's hackorum Settings, otherwise every review is rejected with `unknown_category`:
+
+| category | color |
+|---|---|
+| `bug` | red |
+| `likely_bug` | red |
+| `suspicious` | orange |
+| `risky` | orange |
+| `nitpick` | gray |
+| `typo` | gray |
+
+Each poll cycle, after the other steps, `review-poll` looks at the latest version `v<N>` of every `t<id>` topic.
+Only pushed reviews are sent: files are read from the workspace branch's remote-tracking ref (updated by our own push, no fetch), never from the working tree.
+Only finished reviews are sent: `metadata.json` must have `completed_at`, which a rerun removes until it finishes.
+Reviews from before that marker count as finished when `05-summary.md` and `findings.json` exist, but only to keep in sync a version that was already published without the marker (by the backfill).
+A version is sent again only when its payload changed (for example a finding's status), and a topic is only looked at again when its pushed directory changed.
+
+On the first cycle the poller baselines: it stores the current time and publishes nothing, so enabling it never sends the history.
+After that a review is sent when it was reviewed after the baseline, or its topic was already published.
+
+A new review shows up on hackorum up to one poll interval (`REVIEW_POLL_INTERVAL`, 180s) after its push, and its link may 404 until the public site's own refresh (about 5 minutes) catches up.
+Network errors, 5xx and 429 retry next cycle.
+401 and 403 stop publishing for that cycle.
+Other errors (`not_a_patchset`, `unknown_category`, `hidden_by_admin`, patchset not found) are recorded and not retried until the payload changes.
+There is no unpublish.
+
+State lives in `state/hackorum-publish.state` (`HACKORUM_PUBLISH_STATE` overrides it), keyed by project: `since`, `trees`, `published`, `errors`, `patchsets`.
+
 ## Generic build hooks (reference, from the example workspace)
 
 These live in `examples/workspace/bin/` and are worth knowing about before writing a new build hook from scratch.

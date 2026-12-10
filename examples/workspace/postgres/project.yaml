@@ -36,6 +36,12 @@ review:
 poll:
   enabled: true
 
+# Publish finished, pushed reviews to hackorum.dev (needs HACKORUM_REVIEW_TOKEN
+# in .env and the category map set up in hackorum; see docs/adding-a-project.md).
+#hackorum_publish:
+#  enabled: true
+#  site_url: https://autoreviewer.hackorum.dev
+
 # Commit review: lightweight triage of new base_branch commits, batched
 # off-hours by the poller. See .claude/commands/postgres/review-commits.md.
 commit_review:
