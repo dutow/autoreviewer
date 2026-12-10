@@ -1,5 +1,6 @@
 require 'minitest/autorun'
 require 'json'
+require 'socket'
 require_relative '../../lib/hackorum_publish/client'
 require_relative '../../lib/hackorum_publish/patchsets'
 
@@ -134,7 +135,7 @@ class ClientTest < Minitest::Test
 
   def test_put_sends_bearer_and_json
     fake = Fake.new { json(201, {}) }
-    status = client(fake, token: 'tok').put_review('{"rfc_message_id":"m"}')
+    status = client(fake, token: 'tok').put_review({ 'rfc_message_id' => 'm' })
     assert_equal 201, status
     m, uri, h, body = fake.calls[0]
     assert_equal 'PUT', m
@@ -142,6 +143,28 @@ class ClientTest < Minitest::Test
     assert_equal 'Bearer tok', h['Authorization']
     assert_equal 'application/json', h['Content-Type']
     assert_equal '{"rfc_message_id":"m"}', body
+  end
+
+  def test_put_encodes_hash_payload_over_real_socket
+    srv = TCPServer.new('127.0.0.1', 0)
+    got = nil
+    t = Thread.new do
+      s = srv.accept
+      buf = +''
+      buf << s.readpartial(4096) until buf.include?("\r\n\r\n")
+      len = buf[/content-length: (\d+)/i, 1].to_i
+      body = buf.split("\r\n\r\n", 2)[1]
+      body << s.readpartial(4096) while body.bytesize < len
+      got = body
+      s.write("HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+      s.close
+    end
+    c = HackorumPublish::Client.new(api: "http://127.0.0.1:#{srv.addr[1]}", token: 't')
+    assert_equal 201, c.put_review({ 'rfc_message_id' => 'm', 'counts' => {} })
+    t.join
+    assert_equal({ 'rfc_message_id' => 'm', 'counts' => {} }, JSON.parse(got))
+  ensure
+    srv&.close
   end
 
   def test_put_error_raises

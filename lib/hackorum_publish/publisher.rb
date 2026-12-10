@@ -42,7 +42,7 @@ module HackorumPublish
       fail_permanent(topic, version, hash, e.code, nil)
     rescue Error => e
       raise if e.auth?
-      return done(topic, version, :retry, "#{e.status} #{e.code}".strip) if e.transient?
+      return done(topic, version, :retry, e.message) if e.transient?
 
       fail_permanent(topic, version, hash, e.code, e.status)
     end

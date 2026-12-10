@@ -71,7 +71,7 @@ module HackorumPublish
       uri = URI("#{@api}/agentic_reviews")
       headers = { 'Authorization' => "Bearer #{@token}", 'Content-Type' => 'application/json',
                   'Accept' => 'application/json' }
-      status, _h, body = request('PUT', uri, headers, payload)
+      status, _h, body = request('PUT', uri, headers, JSON.generate(payload))
       parse(status, body)
       status
     end
