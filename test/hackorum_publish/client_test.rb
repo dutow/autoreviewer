@@ -205,6 +205,21 @@ class ClientTest < Minitest::Test
     assert_equal 'patchset_not_found', e.code
   end
 
+  def test_lookup_repeated_cursor_is_paging_loop
+    fake = Fake.new { json(200, { 'data' => [ps(9)], 'next_cursor' => 'a' }) }
+    e = assert_raises(HackorumPublish::LookupError) { HackorumPublish::Patchsets.lookup(client(fake), topic_id: 123, version: 5) }
+    assert_equal 'paging_loop', e.code
+    assert_equal 2, fake.calls.size
+  end
+
+  def test_lookup_stops_after_page_cap
+    n = 0
+    fake = Fake.new { json(200, { 'data' => [ps(9)], 'next_cursor' => (n += 1).to_s }) }
+    e = assert_raises(HackorumPublish::LookupError) { HackorumPublish::Patchsets.lookup(client(fake), topic_id: 123, version: 5) }
+    assert_equal 'paging_loop', e.code
+    assert_equal 50, fake.calls.size
+  end
+
   def test_lookup_merged_requires_branch_name
     fake = paged([[ps(5, branch_name: 't999_5')]], redirect: true)
     e = assert_raises(HackorumPublish::LookupError) { HackorumPublish::Patchsets.lookup(client(fake), topic_id: 123, version: 5) }

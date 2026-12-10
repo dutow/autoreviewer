@@ -1,3 +1,4 @@
+require 'set'
 require_relative 'client'
 
 module HackorumPublish
@@ -11,11 +12,16 @@ module HackorumPublish
   end
 
   module Patchsets
+    MAX_PAGES = 50
+
     def self.lookup(client, topic_id:, version:)
       redirected = false
       params = {}
+      seen = Set.new
+      pages = 0
       loop do
         res = client.get("/topics/#{topic_id}/patchsets", params)
+        pages += 1
         redirected ||= res.redirected
         data = res.body['data']
         data = [] unless data.is_a?(Array)
@@ -25,6 +31,7 @@ module HackorumPublish
         cursor = res.body['next_cursor']
         numbers = data.map { |p| p['number'] }.compact
         break if cursor.nil? || (!numbers.empty? && numbers.all? { |n| n < version })
+        raise LookupError.new('paging_loop') if pages >= MAX_PAGES || !seen.add?(cursor)
 
         params = { cursor: cursor }
       end
