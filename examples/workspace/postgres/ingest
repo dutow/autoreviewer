@@ -18,16 +18,70 @@ require 'fileutils'
 require 'open3'
 
 HACKORUM = 'https://hackorum.dev'
+API = ENV.fetch('HACKORUM_API', "#{HACKORUM}/api/v1")
 BRANCH_REPO = 'https://github.com/hackorum-dev/postgres'
+RETRY_DELAYS = [5, 15, 30, 60, 120, 300].freeze
+MAX_RETRY_AFTER = 300
 
-def fetch_json(url, limit = 5)
-  abort "ERROR: too many redirects: #{url}" if limit.zero?
+def net_get(uri)
+  Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', open_timeout: 15, read_timeout: 60) do |h|
+    h.request(Net::HTTP::Get.new(uri.request_uri, 'Accept' => 'application/json'))
+  end
+end
 
-  res = Net::HTTP.get_response(URI(url))
-  case res
-  when Net::HTTPRedirection then fetch_json(URI.join(url, res['location']).to_s, limit - 1)
-  when Net::HTTPSuccess then [res.body, JSON.parse(res.body)]
-  else abort "ERROR: #{url}: HTTP #{res.code}"
+def pause(secs) = sleep(secs)
+
+# GET with redirects (merged topics) and retries on 429/5xx/network/bad json
+def api_get(path, params = {})
+  uri = URI("#{API}#{path}")
+  uri.query = URI.encode_www_form(params) unless params.empty?
+  hops = 0
+  attempt = 0
+  loop do
+    res = begin
+      net_get(uri)
+    rescue StandardError => e
+      e
+    end
+    if res.is_a?(Net::HTTPRedirection) && res['location']
+      abort "ERROR: too many redirects: #{uri}" if (hops += 1) > 5
+      uri = URI.join(uri.to_s, res['location'])
+      next
+    end
+    if res.is_a?(Net::HTTPSuccess)
+      parsed = begin
+        JSON.parse(res.body)
+      rescue JSON::ParserError
+        nil
+      end
+      return parsed if parsed.is_a?(Hash)
+    end
+
+    err = case res
+          when Exception then res.message
+          when Net::HTTPSuccess then 'bad json'
+          else "HTTP #{res.code}"
+          end
+    transient = !res.is_a?(Net::HTTPResponse) || res.is_a?(Net::HTTPSuccess) ||
+                res.code.to_i == 429 || res.code.to_i >= 500
+    abort "ERROR: #{uri}: #{err}" unless transient && attempt < RETRY_DELAYS.size
+
+    wait = RETRY_DELAYS[attempt]
+    wait = [wait, [res['retry-after'].to_i, MAX_RETRY_AFTER].min].max if res.is_a?(Net::HTTPResponse)
+    warn "ingest: #{uri}: #{err}, retry #{attempt + 1}/#{RETRY_DELAYS.size} in #{wait}s"
+    pause(wait)
+    attempt += 1
+  end
+end
+
+def api_list(path, params = {})
+  rows = []
+  cursor = nil
+  loop do
+    page = api_get(path, cursor ? params.merge(cursor: cursor) : params)
+    rows.concat(page['data'] || [])
+    cursor = page['next_cursor']
+    return rows unless cursor
   end
 end
 
@@ -36,6 +90,8 @@ def git(dir, *args)
   abort "ERROR: git #{args.join(' ')} failed" unless status.success?
   out.strip
 end
+
+return unless $PROGRAM_NAME == __FILE__
 
 project_yaml = nil
 OptionParser.new do |o|
@@ -56,13 +112,15 @@ master    = File.join(project_dir, 'master')
 abort "ERROR: invalid topic: #{topic_arg}" unless numeric =~ /\A\d+\z/
 abort "ERROR: master checkout not found: #{master}" unless File.directory?(master)
 
-summary_raw, summary = fetch_json("#{HACKORUM}/topics/#{numeric}/summary")
-messages_raw, messages = fetch_json("#{HACKORUM}/topics/#{numeric}/messages")
+topic = api_get("/topics/#{numeric}")
+patchsets = api_list("/topics/#{numeric}/patchsets", limit: 200)
+messages = api_list("/topics/#{numeric}/messages", body: 'full', limit: 200)
 
-msgnum = (summary['patchsets'] || []).map { |ps| ps['message_number'] }.max
-abort "ERROR: topic #{numeric} has no patchsets" unless msgnum
+latest = patchsets.first
+abort "ERROR: topic #{numeric} has no patchsets" unless latest
 
-branch = "#{canonical}_#{msgnum}"
+branch = latest.dig('branch', 'branch_name') || "#{canonical}_#{latest['number']}"
+msgnum = branch[/_(\d+)\z/, 1]&.to_i || latest['number']
 ref = "refs/hackorum/#{branch}"
 
 # single-ref fetch: the fork has tens of thousands of refs
@@ -102,17 +160,18 @@ puts "ingest: worktree #{review_dir} at #{head[0, 12]} (base #{base[0, 12]}, #{g
 hk_dir = File.join(review_dir, '.hackorum')
 FileUtils.mkdir_p(hk_dir)
 git(review_dir, 'format-patch', '--quiet', '-o', hk_dir, "#{base}..#{head}")
-File.write(File.join(hk_dir, 'summary.json'), summary_raw)
-File.write(File.join(hk_dir, 'messages.json'), messages_raw)
+File.write(File.join(hk_dir, 'summary.json'), JSON.generate(topic.merge('patchsets' => patchsets)))
+File.write(File.join(hk_dir, 'messages.json'),
+           JSON.generate('topic_id' => topic['id'], 'title' => topic['title'], 'messages' => messages))
 
-root_id = (messages['messages'] || []).first&.dig('external_message_id')
+root_id = messages.first&.dig('rfc_message_id')
 source_url = root_id && "https://www.postgresql.org/message-id/flat/#{ERB::Util.url_encode(root_id)}"
 
 normalized = {
   'project'         => config['name'],
   'topic'           => canonical,
   'version'         => msgnum,
-  'title'           => summary['title'],
+  'title'           => topic['title'],
   'source_url'      => source_url,
   'hackorum_url'    => "#{HACKORUM}/topics/#{numeric}",
   'hackorum_branch' => branch,
