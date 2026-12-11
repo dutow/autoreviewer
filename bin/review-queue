@@ -18,6 +18,7 @@ class ReviewQueue
   PAUSE_POLL_SECONDS = 30
   AGY_CHECK_TIMEOUT = 60
   DEFAULT_MAX_CHANGED_LINES = 5000
+  SKIP_NOTICE_SECONDS = 600
 
   def initialize
     @base_dir = File.expand_path('..', __dir__)
@@ -319,13 +320,16 @@ class ReviewQueue
     success
   end
 
-  def notify_failure(topic, message)
+  # close_after: seconds until the window closes by itself
+  def notify_failure(topic, message, close_after: nil)
     window_name = "FAIL-#{topic}"
     error_text = "#{message}\n\n#{@last_failure_output}"
+    wait = close_after ? "read -t #{Integer(close_after)}" : 'read'
+    prompt = close_after ? "Press Enter to close (auto-closes in #{close_after}s)..." : 'Press Enter to close...'
 
     system(
       'tmux', 'new-window', '-n', window_name, '-d',
-      "echo #{Shellwords.escape(error_text)}; echo ''; echo 'Press Enter to close...'; read"
+      "echo #{Shellwords.escape(error_text)}; echo ''; echo #{Shellwords.escape(prompt)}; #{wait}"
     )
 
     puts "[#{timestamp}] Failure notification created in tmux window '#{window_name}'"
@@ -345,7 +349,7 @@ class ReviewQueue
     return false if n <= limit
 
     puts "[#{timestamp}] skipped #{project} #{topic}: #{n} changed lines > limit #{limit}"
-    notify_failure(topic, "skipped: #{n} changed lines > limit #{limit}")
+    notify_failure(topic, "skipped: #{n} changed lines > limit #{limit}", close_after: SKIP_NOTICE_SECONDS)
     true
   end
 
