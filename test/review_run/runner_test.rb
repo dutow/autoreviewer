@@ -288,8 +288,8 @@ class RunnerTest < Minitest::Test
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'commit' => false }))
     r = runner
     ws = @ws
-    r.define_singleton_method(:git) do |*args|
-      return super(*args) unless args.first == 'commit'
+    r.define_singleton_method(:git) do |*args, **kw|
+      return super(*args, **kw) unless args.first == 'commit'
 
       Open3.capture2e('git', 'commit', '-q', '-m', 'other session', '--', *args.drop_while { |a| a != '--' }.drop(1),
                       chdir: ws)
@@ -306,8 +306,8 @@ class RunnerTest < Minitest::Test
   def test_commit_failure_with_dirty_path_still_fails
     plan(default_plan.merge('a' => { 'write' => ['a.md'], 'commit' => false }))
     r = runner
-    r.define_singleton_method(:git) do |*args|
-      args.first == 'commit' ? [false, 'hook rejected'] : super(*args)
+    r.define_singleton_method(:git) do |*args, **kw|
+      args.first == 'commit' ? [false, 'hook rejected'] : super(*args, **kw)
     end
     ok = nil
     capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
@@ -2244,6 +2244,23 @@ class RunnerTest < Minitest::Test
     assert_equal '', dirty('p/findings')
     last = git('show', '--name-only', '--format=', 'HEAD').lines.map(&:strip)
     files.each { |f| assert_includes last, "#{OUT_REL}/#{f}" }
+  end
+
+  def test_format2_finish_skips_empty_dir
+    format2_setup(agent: 'claude', output: '05-summary.md')
+    git('rm', '-q', '-r', 'p/findings/t1/v1/findings', 'p/findings/t1/v1/tests')
+    git('commit', '-q', '-m', 'no carry')
+    format2_plan('review' => { 'write' => %w[assessment.md], 'commit' => false })
+    r = runner
+    empty = outdir('tests')
+    r.define_singleton_method(:run_session) do |*args|
+      super(*args).tap { FileUtils.mkdir_p(empty) }
+    end
+    ok = nil
+    capture_io { ok = r.run_topic(project: 'p', topic: 't1') }
+    assert ok, @out.string
+    assert_equal 'review(t1): add usage', git('log', '-1', '--format=%s').strip
+    assert_equal '', dirty('p/findings')
   end
 
   def test_format2_route_phase_runs_findings_build_before_output_check

@@ -1008,11 +1008,22 @@ module ReviewRun
       return true if paths.empty?
 
       return true if clean?(paths)
-      return true if git('add', '--', *paths).first && git('commit', '-q', '-m', msg, '--', *paths).first
+      return true if git('add', '--', *paths).first && (known = known_paths(paths)) &&
+                     git('commit', '-q', '-m', msg, '--', *known).first
       return false unless clean?(paths)
 
       say "#{paths.join(', ')} committed by another session"
       true
+    end
+
+    # git commit -- p fails when p matches nothing in index or HEAD (empty or ignored-only dir)
+    def known_paths(paths)
+      ok, out = git('ls-files', '-z', '--with-tree=HEAD', '--', *paths, stdout_only: true)
+      return unless ok
+
+      files = out.split("\0")
+      known = paths.select { |p| files.any? { |f| f == p || f.start_with?("#{p}/") } }
+      known unless known.empty?
     end
 
     def clean?(paths)
