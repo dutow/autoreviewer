@@ -182,6 +182,39 @@ class FindingsBuildTest < Minitest::Test
     assert_equal({ 'claude' => { 'reported' => 1, 'unique' => 0, 'post' => 1, 'withdrawn' => 1 } }, data['credits'])
   end
 
+  def long_post
+    "```diff\n+#{'`x` ' * 20}\n```\n\n#{(%w[word] * 40).join(' ')}.\n"
+  end
+
+  def test_post_lint_long_sentence
+    finding('F001', body: "## Post\n\n#{long_post}")
+    warnings, = build
+    assert_equal 1, warnings.size
+    assert_match(/F001: ## Post hard to read: longest sentence 40 words \(max 35\)/, warnings.first)
+  end
+
+  def test_post_lint_code_spans_and_words
+    text = "#{(1..7).map { |i| "`f#{i}()`" }.join(' and ')}.\n\n#{(['Short one here.'] * 41).join(' ')}\n"
+    finding('F001', body: "## Post\n\n#{text}")
+    warnings, = build
+    assert_equal 1, warnings.size
+    assert_match(/7 code spans \(max 6\), 136 words \(max 120\)/, warnings.first)
+  end
+
+  def test_post_lint_ignores_code_blocks_and_output
+    text = "```sql\n#{'select `a` from t; ' * 30}\n```\n\n    #{'out ' * 50}\n\nWhy does `f()` fail here?\n"
+    finding('F001', body: "## Post\n\n#{text}")
+    warnings, = build
+    assert_empty warnings
+  end
+
+  def test_post_lint_skips_posted_and_fyi
+    finding('F001', list: 'posted', posted_in: 1, body: "## Post\n\n#{long_post}")
+    finding('F004', post: 'FYI', body: "## Post\n\n#{long_post}")
+    warnings, = build
+    assert_empty warnings
+  end
+
   def test_malformed_file_skipped
     File.write(File.join(@vdir, 'findings', 'F008.md'), "no front matter\n")
     warnings, data, = build

@@ -12,6 +12,9 @@ module ReviewRun
     NOT_CREDITED = %w[fixed dismissed closed].freeze
     TERMINAL_SECTIONS = { 'withdrawn' => 'withdrawn', 'fixed' => 'fixed', 'dismissed' => 'dismissed',
                           'closed' => 'closed' }.freeze
+    POST_MAX_SENTENCE = 35
+    POST_MAX_CODE = 6
+    POST_MAX_WORDS = 120
 
     def initialize(vdir:, topic_dir:)
       @vdir = vdir
@@ -27,6 +30,7 @@ module ReviewRun
       @header, @assessment = read_assessment
       write_text('findings.json', "#{JSON.pretty_generate(findings_json)}\n")
       write_text('05-summary.md', summary)
+      lint_posts
       @warnings
     end
 
@@ -253,6 +257,30 @@ module ReviewRun
       return text unless text.nil? || text.empty?
 
       f.body.lines.reject { |l| l.start_with?('#') }.join.strip.split(/\n\s*\n/).first.to_s.strip
+    end
+
+    # posted text is already on the list, leave it
+    def lint_posts
+      points.each do |f|
+        next if f['list'] == 'posted'
+
+        problems = post_problems(post_text(f))
+        next if problems.empty?
+
+        @warnings << "#{f['id']}: ## Post hard to read: #{problems.join(', ')}; rewrite it by the Post text rules"
+      end
+    end
+
+    # prose only: fenced blocks, indented output, quotes and tables do not count
+    def post_problems(text)
+      prose = text.gsub(/^\s*(```|~~~).*?^\s*\1[^\n]*$/m, '').lines.reject { |l| l.match?(/\A(\t| {4}|\s*[>|])/) }.join
+      code = prose.scan(/`[^`\n]+`/).size
+      plain = prose.gsub(/`[^`\n]*`/, 'X')
+      words = plain.split.size
+      longest = plain.split(/(?<=[.?!:;])\s+|\n\s*\n/).map { |s| s.split.size }.max || 0
+      [("longest sentence #{longest} words (max #{POST_MAX_SENTENCE})" if longest > POST_MAX_SENTENCE),
+       ("#{code} code spans (max #{POST_MAX_CODE})" if code > POST_MAX_CODE),
+       ("#{words} words (max #{POST_MAX_WORDS})" if words > POST_MAX_WORDS)].compact
     end
 
     def section(text, heading)
