@@ -738,6 +738,25 @@ class ReviewQueueSizeCapTest < Minitest::Test
     assert_equal 1, calls[:launched]
   end
 
+  def test_process_topic_force_list_ignores_limit
+    project(100)
+    git_review(lines: 120)
+    ReviewRun::ForceTopics.for(ENV['STATE_DIR']).add('p', 't1')
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal 1, calls[:launched]
+  end
+
+  def test_process_topic_force_list_other_topic_still_skipped
+    project(100)
+    git_review(lines: 120)
+    ReviewRun::ForceTopics.for(ENV['STATE_DIR']).add('p', 't2')
+    ReviewRun::ForceTopics.for(ENV['STATE_DIR']).add('q', 't1')
+    calls = stub_pipeline
+    capture_io { @queue.send(:process_topic, 'p t1') }
+    assert_equal 0, calls[:launched]
+  end
+
   def test_process_topic_unsized_not_skipped
     project(100)
     git_review(lines: 120, base_commit: false)

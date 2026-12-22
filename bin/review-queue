@@ -10,6 +10,7 @@ require_relative '../lib/review_run/findings_dir'
 require_relative '../lib/review_run/pause'
 require_relative '../lib/review_run/agents'
 require_relative '../lib/review_run/queue_state'
+require_relative '../lib/review_run/force_topics'
 
 $stdout.sync = true
 
@@ -336,7 +337,7 @@ class ReviewQueue
   end
 
   def too_big?(line, project, topic, config, project_dir)
-    return false if forced?(line)
+    return false if forced?(line) || ReviewRun::ForceTopics.for(@state_dir).include?(project, topic)
 
     limit = size_limit(config)
     return false if limit.zero?
@@ -349,7 +350,9 @@ class ReviewQueue
     return false if n <= limit
 
     puts "[#{timestamp}] skipped #{project} #{topic}: #{n} changed lines > limit #{limit}"
-    notify_failure(topic, "skipped: #{n} changed lines > limit #{limit}", close_after: SKIP_NOTICE_SECONDS)
+    notify_failure(topic, "skipped: #{n} changed lines > limit #{limit}\n" \
+                          "allow this topic from now on: enqueue --force-always #{project} #{topic}",
+                   close_after: SKIP_NOTICE_SECONDS)
     true
   end
 

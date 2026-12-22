@@ -42,7 +42,7 @@ class EnqueueTest < Minitest::Test
   def test_force_rejected_for_commits
     out, st = enqueue('--force', 'p', 'commits', 'a1b2c3d..e4f5a6b')
     refute st.success?
-    assert_match(/--force applies to topics/, out)
+    assert_match(/apply to topics/, out)
     assert_empty queue_lines
   end
 
@@ -50,5 +50,43 @@ class EnqueueTest < Minitest::Test
     out, st = enqueue('--force')
     refute st.success?
     assert_match(/Usage: enqueue/, out)
+  end
+
+  def force_topics
+    f = File.join(@state, 'force_topics')
+    File.exist?(f) ? File.read(f).lines.map(&:chomp) : []
+  end
+
+  def test_force_always_marks_and_lists
+    _out, st = enqueue('--force-always', 'p', '123')
+    assert st.success?
+    assert_equal ['p t123 force'], queue_lines
+    assert_equal ['p t123'], force_topics
+    enqueue('--force-always', 'p', 't123')
+    assert_equal ['p t123'], force_topics
+  end
+
+  def test_unforce_removes_without_queueing
+    enqueue('--force-always', 'p', 't1', 't2')
+    out, st = enqueue('--unforce', 'p', 't1', 't9')
+    assert st.success?
+    assert_equal ['p t2'], force_topics
+    assert_equal ['p t1 force', 'p t2 force'], queue_lines
+    assert_match(/Unforced: p t1/, out)
+    assert_match(/Not forced: p t9/, out)
+  end
+
+  def test_unforce_with_force_rejected
+    out, st = enqueue('--unforce', '--force', 'p', 't1')
+    refute st.success?
+    assert_match(/does not mix/, out)
+  end
+
+  def test_force_always_rejected_for_commits
+    out, st = enqueue('--force-always', 'p', 'commits', 'a1b2c3d..e4f5a6b')
+    refute st.success?
+    assert_empty force_topics
+    assert_empty queue_lines
+    assert_match(/apply to topics/, out)
   end
 end

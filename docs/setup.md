@@ -176,6 +176,7 @@ only put html there that you wrote or read.
 
 Before the build, the queue sizes the topic's diff against its base (insertions + deletions) and skips topics above `review.max_changed_lines` (default 5000, `0` turns it off) with a `FAIL-<topic>` window.
 `task enqueue -- --force <project> <topic>` queues a topic that is reviewed regardless of its size.
+`--force-always` does the same and also records the topic in `state/force_topics` (`<project> <topic>` per line), so every later version of it skips the size check too; `--unforce` removes it again.
 
 The queue starts each review as `bin/review-run --done-file <signal> <project> <topic>` in its tmux window.
 Commit reviews run as `bin/review-run --done-file <signal> --commits <project> <from>..<to>`.
